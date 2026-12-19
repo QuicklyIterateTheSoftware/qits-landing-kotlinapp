@@ -1,0 +1,13 @@
+# How qits-landing-kotlinapp releases: the android-app archetype (qits-release-service,
+# internal/archetypes/files/android-app.yml). QA runs `lintDebug testDebugUnitTest assembleDebug`;
+# the release worktree runs `assembleRelease`, copies the unsigned APK to the path below, and the
+# platform's `sign apk` step signs it before it goes to the apk store.
+archetype: android-app
+
+artifacts:
+  - { type: apk, name: qits-landing-kotlinapp, path: app/build/outputs/apk/release/app-release.apk }
+
+# Pacts are written by pact-jvm to pacts/qits-landing-kotlinapp_<provider>.json and committed; each
+# provider is declared here as `<provider>: { packages: [...] }` once its first pact exists.
+contracts:
+  pacts: {}

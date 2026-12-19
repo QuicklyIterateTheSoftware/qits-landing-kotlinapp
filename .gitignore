@@ -1,15 +1,26 @@
-# Build output and dependency directories are per-language; add yours as the component grows.
-target/
+# Gradle and Android build output and local state.
+.gradle/
+.kotlin/
 build/
-dist/
-out/
-node_modules/
+captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+
+# The archetype copies the JUnit XML here for the platform's report step.
+target/
 
 # Local environment and editor state — never committed.
 .env
 .env.local
 .DS_Store
 *.swp
+*.iml
 .idea/
 .vscode/
 

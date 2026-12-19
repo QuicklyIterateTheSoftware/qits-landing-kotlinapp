@@ -1,21 +1,18 @@
 # This repository's qits configuration — the single source of truth for its actions and bootstrap
 # chain. It is read in-container per workspace from your branch's checkout, so changing it is an
 # ordinary commit and takes effect in every workspace whose branch carries it.
-#
-# A blank component has nothing to run yet. Uncomment and fill in the sections below as it grows.
 version: 1
 
 repository:
   main-branch: main
   # What kind of component this is; qits reads it from here, never from the name.
-  # archetype: SERVICE   # or DAEMON, LIBRARY, FRONTEND, APP, CLI, IMAGE
+  archetype: APP
 
-# One-shot commands runnable from the workspace — builds, test suites, linters.
-# actions:
-#   - name: build
-#     execute: ./build.sh
-
-# Commands run once when a workspace container is first provisioned, in order.
-# bootstrap:
-#   - name: install dependencies
-#     execute: ./install.sh
+# One-shot commands runnable from the workspace. The image's Gradle on JDK 21, as the android-app
+# archetype runs it (there is no Gradle wrapper). The tunnel .aar comes from the platform's Maven
+# repository, read with QITS_MAVEN_AUTH_USR / QITS_MAVEN_AUTH_PSW (see README.md).
+actions:
+  - name: build
+    execute: JAVA_HOME=/opt/jdk-21 gradle --no-daemon -Pqits.domain="$QITS_DOMAIN" assembleDebug
+  - name: test
+    execute: JAVA_HOME=/opt/jdk-21 gradle --no-daemon -Pqits.domain="$QITS_DOMAIN" lintDebug testDebugUnitTest
