@@ -3,4 +3,10 @@
     <string name="app_name">qits</string>
     <string name="home_version">Version %1$s (%2$d)</string>
     <string name="home_domain">%1$s</string>
+    <string name="home_refreshed">Refreshed %1$s</string>
+    <string name="tunnel_stopped">Tunnel down</string>
+    <string name="tunnel_not_enrolled">Tunnel down: this phone is not enrolled yet</string>
+    <string name="tunnel_starting">Tunnel starting…</string>
+    <string name="tunnel_up">Tunnel up (proxy port %1$d)</string>
+    <string name="tunnel_failed">Tunnel failed: %1$s</string>
 </resources>

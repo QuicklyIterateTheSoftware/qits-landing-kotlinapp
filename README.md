@@ -2,9 +2,22 @@
 
 The qits Android app (epic qits-2397): Kotlin, Jetpack Compose with Material 3, one Gradle module
 `app`. For now it shows a placeholder home screen with the app's name, version and the estate it was
-built for. The tunnel core (`eu.wohlben.qits:qits-network-access-tunnel`, a gomobile `.aar` from
-qits-network-access-tunnel-golib) is on the classpath; binding it to the app's focus, enrollment,
-sign-in and the panes follow as their own tasks.
+built for, and the tunnel's state. Enrollment, sign-in and the panes follow as their own tasks.
+
+## The tunnel, bound to focus
+
+The tunnel core (`eu.wohlben.qits:qits-network-access-tunnel`, a gomobile `.aar` from
+qits-network-access-tunnel-golib) sits behind `tunnel/TunnelCore.kt`, so the JVM unit tests use a
+fake. `TunnelController` observes `ProcessLifecycleOwner`: `onStart` brings the tunnel up off the
+main thread, `onStop` takes it down; no foreground service, no VpnService. Its `state` says whether
+it is up and on which proxy port; `foregrounds` bumps on every `onStart`, and the visible pane
+refreshes on it. It reads the tunnel JSON and private key from a `TunnelCredentialsSource` on each
+start: until enrollment supplies one, `TunnelCredentialsSource.NONE` keeps the tunnel down.
+
+`TunnelHttp.client(controller)` is the one OkHttp client for the estate (`QitsApp.http`): every
+call and websocket goes through `Proxy(HTTP, 127.0.0.1:<proxyPort>)`, read per route, and waits up
+to 10 s for the tunnel before it fails with `TunnelUnavailableException`. It never resolves a name
+or connects outside the tunnel.
 
 - applicationId `eu.wohlben.qits.landing`, minSdk 29, compileSdk and targetSdk 37 (the platform
   ci-slot installs, `platforms;android-37.0`).

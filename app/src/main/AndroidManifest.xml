@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- The tunnel core's WireGuard socket; every call goes through its local proxy. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
+        android:name=".QitsApp"
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
