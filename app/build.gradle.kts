@@ -20,6 +20,9 @@ android {
     namespace = "eu.wohlben.qits.landing"
     // The API level ci-slot installs (platforms;android-37.0).
     compileSdk = 37
+    // The build-tools ci-slot installs (ANDROID_BUILD_TOOLS_VERSION). Its SDK is read-only, so AGP
+    // cannot fetch the default it would otherwise pick (36.0.0) and the build fails.
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "eu.wohlben.qits.landing"
