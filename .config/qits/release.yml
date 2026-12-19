@@ -4,6 +4,10 @@
 # platform's `sign apk` step signs it before it goes to the apk store.
 archetype: android-app
 
+# The emulator tests (qits-4205) need hardware virtualisation, so every lease of this repository's
+# requests runs on a node that reports kvm, and a request waits, saying so, while none is connected.
+requires: [kvm]
+
 artifacts:
   - { type: apk, name: qits-landing-kotlinapp, path: app/build/outputs/apk/release/app-release.apk }
 
