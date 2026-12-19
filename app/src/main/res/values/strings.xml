@@ -9,4 +9,12 @@
     <string name="tunnel_starting">Tunnel starting…</string>
     <string name="tunnel_up">Tunnel up (proxy port %1$d)</string>
     <string name="tunnel_failed">Tunnel failed: %1$s</string>
+    <string name="update_available">Version %1$s is available.</string>
+    <string name="update_needs_permission">Allow qits to install apps to update it.</string>
+    <string name="update_downloading">Downloading the update… %1$d%%</string>
+    <string name="update_installing">Installing version %1$s…</string>
+    <string name="update_failed">The update failed: %1$s</string>
+    <string name="update_accept">Update</string>
+    <string name="update_allow">Allow</string>
+    <string name="update_dismiss">Later</string>
 </resources>

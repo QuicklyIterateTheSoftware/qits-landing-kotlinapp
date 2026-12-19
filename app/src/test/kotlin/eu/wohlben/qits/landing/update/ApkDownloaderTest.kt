@@ -1,0 +1,93 @@
+package eu.wohlben.qits.landing.update
+
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
+import okio.Buffer
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+
+class ApkDownloaderTest {
+    private val server = MockWebServer()
+    private val apk = ByteArray(200_000) { (it % 251).toByte() }
+    private val apkSha256 = MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }
+
+    @TempDir
+    lateinit var dir: File
+
+    @BeforeEach
+    fun setUp() = server.start()
+
+    @AfterEach
+    fun tearDown() = server.close()
+
+    private fun release(sha256: String = apkSha256, size: Long = apk.size.toLong()) = ApkRelease(
+        name = APK_NAME,
+        version = "2026.1219.184746",
+        versionCode = 508007,
+        sha256 = sha256,
+        sizeBytes = size,
+        url = server.url("/artifacts/public/apk/$APK_NAME/latest").toString(),
+    )
+
+    private fun serveApk() = server.enqueue(MockResponse.Builder().code(200).body(Buffer().write(apk)).build())
+
+    private val downloader = ApkDownloader(ApkStore.directClient(OkHttpClient()))
+
+    @Test
+    fun `an APK whose sha256 and size match is kept`() {
+        serveApk()
+        var lastProgress = 0L
+
+        val file = runBlocking { downloader.download(release(sha256 = apkSha256.uppercase()), File(dir, "u/app.apk")) { lastProgress = it } }
+
+        assertArrayEquals(apk, file.readBytes())
+        assertEquals(apk.size.toLong(), lastProgress)
+    }
+
+    @Test
+    fun `a sha256 mismatch is rejected and the file deleted`() {
+        serveApk()
+        val target = File(dir, "app.apk")
+
+        val e = assertThrows(ApkVerificationException::class.java) {
+            runBlocking { downloader.download(release(sha256 = "00".repeat(32)), target) }
+        }
+
+        assertTrue(e.message!!.contains("sha256"))
+        assertFalse(target.exists())
+    }
+
+    @Test
+    fun `a size mismatch is rejected and the file deleted`() {
+        serveApk()
+        val target = File(dir, "app.apk")
+
+        assertThrows(ApkVerificationException::class.java) {
+            runBlocking { downloader.download(release(size = apk.size + 1L), target) }
+        }
+        assertFalse(target.exists())
+    }
+
+    @Test
+    fun `an HTTP error is no APK`() {
+        server.enqueue(MockResponse.Builder().code(404).build())
+        val target = File(dir, "app.apk")
+
+        assertThrows(IOException::class.java) {
+            runBlocking { downloader.download(release(), target) }
+        }
+        assertFalse(target.exists())
+    }
+}

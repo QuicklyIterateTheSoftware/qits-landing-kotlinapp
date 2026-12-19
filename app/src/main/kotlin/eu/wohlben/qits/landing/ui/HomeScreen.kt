@@ -2,11 +2,16 @@ package eu.wohlben.qits.landing.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import eu.wohlben.qits.landing.AppInfo
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.tunnel.TunnelController
+import eu.wohlben.qits.landing.update.UpdateState
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
@@ -34,6 +40,10 @@ fun HomeScreen(
     info: AppInfo,
     tunnel: TunnelController.State,
     foregrounds: Long,
+    update: UpdateState,
+    onAcceptUpdate: () -> Unit,
+    onDismissUpdate: () -> Unit,
+    onAllowInstalls: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // The pane's load, keyed on foregrounds: for now it only stamps the time; the panes of the
@@ -70,6 +80,7 @@ fun HomeScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            UpdateOffer(update, onAcceptUpdate, onDismissUpdate, onAllowInstalls)
             refreshedAt?.let {
                 Text(
                     text = stringResource(R.string.home_refreshed, it.toString()),
@@ -90,6 +101,42 @@ private fun tunnelText(state: TunnelController.State): String = when (state) {
     is TunnelController.State.Failed -> stringResource(R.string.tunnel_failed, state.message)
 }
 
+/** The self-update's offer and progress; nothing while there is nothing to say. */
+@Composable
+private fun UpdateOffer(
+    update: UpdateState,
+    onAccept: () -> Unit,
+    onDismiss: () -> Unit,
+    onAllowInstalls: () -> Unit,
+) {
+    val text = when (update) {
+        is UpdateState.Available -> stringResource(R.string.update_available, update.release.version)
+        is UpdateState.NeedsPermission -> stringResource(R.string.update_needs_permission)
+        is UpdateState.Downloading -> stringResource(
+            R.string.update_downloading,
+            update.bytes * 100 / update.release.sizeBytes.coerceAtLeast(1),
+        )
+        is UpdateState.Installing -> stringResource(R.string.update_installing, update.release.version)
+        is UpdateState.Failed -> stringResource(R.string.update_failed, update.reason)
+        UpdateState.Idle, UpdateState.Checking, is UpdateState.UpToDate -> return
+    }
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(text = text, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (update) {
+                    is UpdateState.Available -> Button(onClick = onAccept) { Text(stringResource(R.string.update_accept)) }
+                    is UpdateState.NeedsPermission -> Button(onClick = onAllowInstalls) { Text(stringResource(R.string.update_allow)) }
+                    else -> Unit
+                }
+                if (update is UpdateState.Available || update is UpdateState.NeedsPermission || update is UpdateState.Failed) {
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.update_dismiss)) }
+                }
+            }
+        }
+    }
+}
+
 @Preview(showBackground = true)
 @Composable
 private fun HomeScreenPreview() {
@@ -98,6 +145,10 @@ private fun HomeScreenPreview() {
             AppInfo(versionName = "dev", versionCode = 1, domain = "localhost"),
             TunnelController.State.NotEnrolled,
             foregrounds = 1,
+            update = UpdateState.Idle,
+            onAcceptUpdate = {},
+            onDismissUpdate = {},
+            onAllowInstalls = {},
         )
     }
 }

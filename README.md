@@ -19,6 +19,16 @@ call and websocket goes through `Proxy(HTTP, 127.0.0.1:<proxyPort>)`, read per r
 to 10 s for the tunnel before it fails with `TunnelUnavailableException`. It never resolves a name
 or connects outside the tunnel.
 
+## Self-update
+
+No Play Store (owner decision 1). On every start `SelfUpdate` reads
+`https://public.qits.<qits.domain>/artifacts/public/apk/qits-landing-kotlinapp/latest.json`
+directly, with a client that uses no proxy (`ApkStore.directClient()`), never through the tunnel.
+When its `versionCode` is above `BuildConfig.VERSION_CODE` the home pane offers the update; on
+yes the app downloads `url`, keeps it only if its size and sha256 are the JSON's, and hands it to a
+`PackageInstaller` session (`REQUEST_INSTALL_PACKAGES`). Without the "install unknown apps"
+permission it opens `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` first and continues on return.
+
 - applicationId `eu.wohlben.qits.landing`, minSdk 29, compileSdk and targetSdk 37 (the platform
   ci-slot installs, `platforms;android-37.0`).
 - Versions live in `gradle/libs.versions.toml`.
