@@ -1,0 +1,244 @@
+{
+  "consumer": {
+    "name": "qits-landing-kotlinapp"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-onboarding-goservice",
+            "operationId": "redeemToken"
+          },
+          "qits-trigger": {
+            "app": "qits-landing-kotlinapp",
+            "interaction": "enroll",
+            "kind": "ui",
+            "route": "home"
+          }
+        },
+        "testname": "eu.wohlben.qits.landing.enroll.RedeemPactTest.the redeem's answer is a tunnel the core takes(MockServer)",
+        "text": [
+
+        ]
+      },
+      "description": "enroll: redeemToken",
+      "key": "9ea7a701",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an active device token to redeem",
+          "params": {
+            "token": "qits_onb_d_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "name": "pixel-8",
+            "publicKey": "AAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc=",
+            "token": "qits_onb_d_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+                }
+              ]
+            },
+            "$.publicKey": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "[A-Za-z0-9+/]{43}="
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/onboarding/redeem"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "edge": {
+              "dnsAddress": "100.96.0.1",
+              "domain": "wohlben.eu",
+              "listenPort": 47812,
+              "mtu": 1380,
+              "publicAddress": "46.224.171.33",
+              "publicKey": "AAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc=",
+              "routedCidrs": [
+                "10.231.0.0/20"
+              ],
+              "tunnelCidr": "100.96.0.0/24"
+            },
+            "kind": "DEVICE",
+            "peerId": "00000000-0000-4000-8000-000000000001",
+            "tunnelIp": "100.96.0.10"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.edge.dnsAddress": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.edge.domain": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.edge.listenPort": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.edge.mtu": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.edge.publicAddress": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.edge.publicKey": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.edge.routedCidrs": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.edge.routedCidrs[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.edge.tunnelCidr": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.kind": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peerId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+                }
+              ]
+            },
+            "$.tunnelIp": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pact-jvm": {
+      "version": "4.6.21"
+    },
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-onboarding-goservice"
+  }
+}

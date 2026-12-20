@@ -1,0 +1,194 @@
+{
+  "consumer": {
+    "name": "qits-landing-kotlinapp"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-network-access-service",
+            "operationId": "getPeerTunnel"
+          },
+          "qits-trigger": {
+            "app": "qits-landing-kotlinapp",
+            "event": "onStart",
+            "kind": "event"
+          }
+        },
+        "testname": "eu.wohlben.qits.landing.enroll.PeerTunnelPactTest.the peer's tunnel is one the core takes(MockServer)",
+        "text": [
+
+        ]
+      },
+      "description": "refresh the tunnel: getPeerTunnel",
+      "key": "3cdeaafc",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a device peer behind a gateway that routes the overlay",
+          "params": {
+            "peerId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "STRING",
+            "expression": "/network-access/api/peers/${peerId}/tunnel",
+            "type": "ProviderState"
+          }
+        },
+        "method": "GET",
+        "path": "/network-access/api/peers/00000000-0000-4000-8000-000000000001/tunnel"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "edge": {
+              "dnsAddress": "100.96.0.1",
+              "domain": "wohlben.eu",
+              "listenPort": 47812,
+              "mtu": 1380,
+              "publicAddress": "46.224.171.33",
+              "publicKey": "AAAARgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc=",
+              "routedCidrs": [
+                "10.231.0.0/20"
+              ],
+              "tunnelCidr": "100.96.0.0/24"
+            },
+            "peerId": "00000000-0000-4000-8000-000000000001",
+            "tunnelIp": "100.96.0.10"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.edge.dnsAddress": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.edge.domain": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.edge.listenPort": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.edge.mtu": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.edge.publicAddress": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.edge.publicKey": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.edge.routedCidrs": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.edge.routedCidrs[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.edge.tunnelCidr": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peerId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+                }
+              ]
+            },
+            "$.tunnelIp": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pact-jvm": {
+      "version": "4.6.21"
+    },
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-network-access-service"
+  }
+}

@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- The tunnel core's WireGuard socket; every call goes through its local proxy. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The self-update: the app installs its own newer APK from the public apk store. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Enrollment: scanning the device token's QR code (zxing's embedded scanner asks at the scan).
+         A phone without a camera pastes the token instead. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <application
         android:name=".QitsApp"
@@ -21,6 +28,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- zxing's scanner, in any orientation (its own manifest locks it to landscape). -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            tools:remove="android:screenOrientation" />
         <receiver
             android:name=".update.InstallResultReceiver"
             android:exported="false" />

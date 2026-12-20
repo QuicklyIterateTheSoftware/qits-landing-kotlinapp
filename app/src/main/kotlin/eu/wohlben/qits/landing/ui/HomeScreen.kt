@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -25,13 +27,15 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import eu.wohlben.qits.landing.AppInfo
 import eu.wohlben.qits.landing.R
+import eu.wohlben.qits.landing.enroll.EnrollState
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.update.UpdateState
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 /**
- * The home pane: the app's name, its version, the estate it was built for and the tunnel's state.
+ * The home pane: the app's name, its version, the estate it was built for and the tunnel's state;
+ * while the phone is not enrolled, the enrollment form ([EnrollCard]).
  * [foregrounds] changes every time the app comes to the front; what the pane loads is keyed on
  * it, so the pane refreshes on every onStart.
  */
@@ -41,6 +45,9 @@ fun HomeScreen(
     tunnel: TunnelController.State,
     foregrounds: Long,
     update: UpdateState,
+    enroll: EnrollState,
+    defaultDeviceName: String,
+    onEnroll: (token: String, name: String) -> Unit,
     onAcceptUpdate: () -> Unit,
     onDismissUpdate: () -> Unit,
     onAllowInstalls: () -> Unit,
@@ -57,6 +64,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -80,6 +88,16 @@ fun HomeScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            when (enroll) {
+                is EnrollState.Enrolled -> Text(
+                    text = stringResource(R.string.enrolled_as, enroll.name),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                EnrollState.NotEnrolled, EnrollState.Enrolling, is EnrollState.Failed ->
+                    EnrollCard(enroll, defaultDeviceName, onEnroll)
+                EnrollState.Loading -> Unit
+            }
             UpdateOffer(update, onAcceptUpdate, onDismissUpdate, onAllowInstalls)
             refreshedAt?.let {
                 Text(
@@ -146,6 +164,9 @@ private fun HomeScreenPreview() {
             TunnelController.State.NotEnrolled,
             foregrounds = 1,
             update = UpdateState.Idle,
+            enroll = EnrollState.NotEnrolled,
+            defaultDeviceName = "pixel-8",
+            onEnroll = { _, _ -> },
             onAcceptUpdate = {},
             onDismissUpdate = {},
             onAllowInstalls = {},

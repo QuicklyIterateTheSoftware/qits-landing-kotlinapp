@@ -41,8 +41,8 @@ class GomobileTunnelCore(log: (String) -> Unit = {}) : TunnelCore {
 data class TunnelCredentials(val tunnelJson: String, val privateKey: String)
 
 /**
- * Where [TunnelController] reads the credentials on every start. Enrollment (qits-4200) supplies
- * the real one; until a phone is enrolled it answers null and the tunnel does not start.
+ * Where [TunnelController] reads the credentials on every start. The app's is the enrollment
+ * (`EnrollmentStore`); until a phone is enrolled it answers null and the tunnel does not start.
  * Called off the main thread, so it may read storage.
  */
 fun interface TunnelCredentialsSource {

@@ -14,4 +14,8 @@ artifacts:
 # Pacts are written by pact-jvm to pacts/qits-landing-kotlinapp_<provider>.json and committed; each
 # provider is declared here as `<provider>: { packages: [...] }` once its first pact exists.
 contracts:
-  pacts: {}
+  pacts:
+    # Enrollment's redeem (qits-4200).
+    qits-onboarding-goservice: { packages: [maven] }
+    # The tunnel refresh's getPeerTunnel, called once sign-in (qits-4201) supplies a bearer.
+    qits-network-access-service: { packages: [maven] }

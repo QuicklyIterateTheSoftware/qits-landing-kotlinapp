@@ -69,6 +69,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.zxing.android.embedded)
 
     // The tunnel core: a gomobile .aar whose pom says <packaging>aar</packaging> and carries no
     // Gradle module metadata, so the artifact type is named.
@@ -83,7 +84,22 @@ dependencies {
 }
 
 // JUnit 5 for the JVM unit tests (testDebugUnitTest); their XML lands in
-// build/test-results/testDebugUnitTest, where the archetype collects it.
+// build/test-results/testDebugUnitTest, where the archetype collects it. The pact consumer tests
+// write pacts/qits-landing-kotlinapp_<provider>.json at the repository root, which is committed.
+val pactsDir: String = rootProject.layout.projectDirectory.dir("pacts").asFile.absolutePath
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    systemProperty("pact.rootDir", pactsDir)
+    systemProperty("pact_do_not_track", "true")
+    // A pact is rewritten whole on every run, not merged with what a previous run left.
+    systemProperty("pact.writer.overwrite", "true")
+    // pact-jvm names the file <consumer>-<provider>.json; the platform packs <consumer>_<provider>.json.
+    doLast {
+        val prefix = "qits-landing-kotlinapp-"
+        File(pactsDir).listFiles { f -> f.name.startsWith(prefix) && f.name.endsWith(".json") }?.forEach { f ->
+            val target = File(f.parentFile, "qits-landing-kotlinapp_" + f.name.removePrefix(prefix))
+            target.delete()
+            if (!f.renameTo(target)) throw GradleException("cannot rename ${f.name} to ${target.name}")
+        }
+    }
 }

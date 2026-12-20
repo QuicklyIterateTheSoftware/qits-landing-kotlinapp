@@ -20,6 +20,9 @@ kotlinxSerialization = "1.13.0"
 # The tunnel core (qits-network-access-tunnel-golib), an .aar in the platform's Maven repository.
 qitsTunnel = "2026.1219.125200"
 junit = "5.14.5"
+# The QR scanner for the enrollment token: zxing-android-embedded's CaptureActivity over zxing core,
+# camera only, no Google Play Services (qits-4200).
+zxingEmbedded = "4.3.0"
 # pact-jvm's 4.6 line, the one the qits CLI's consumer tests use.
 pact = "4.6.21"
 
@@ -41,6 +44,7 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 qits-network-access-tunnel = { module = "eu.wohlben.qits:qits-network-access-tunnel", version.ref = "qitsTunnel" }
+zxing-android-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxingEmbedded" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
