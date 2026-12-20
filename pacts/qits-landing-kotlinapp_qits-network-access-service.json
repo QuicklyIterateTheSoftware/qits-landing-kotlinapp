@@ -8,6 +8,97 @@
         "references": {
           "qits-call": {
             "app": "qits-network-access-service",
+            "operationId": "getPeer"
+          },
+          "qits-trigger": {
+            "app": "qits-landing-kotlinapp",
+            "event": "onStart",
+            "kind": "event"
+          }
+        },
+        "testname": "eu.wohlben.qits.landing.enroll.PeerTunnelPactTest.the peer's status says whether it is active(MockServer)",
+        "text": [
+
+        ]
+      },
+      "description": "refresh the tunnel: getPeer",
+      "key": "43bbcea4",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a device peer behind a gateway that routes the overlay",
+          "params": {
+            "peerId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "STRING",
+            "expression": "/network-access/api/peers/${peerId}",
+            "type": "ProviderState"
+          }
+        },
+        "method": "GET",
+        "path": "/network-access/api/peers/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "status": "ACTIVE"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+                }
+              ]
+            },
+            "$.status": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-network-access-service",
             "operationId": "getPeerTunnel"
           },
           "qits-trigger": {

@@ -28,6 +28,21 @@ object Fixtures {
         {"peerId":"$PEER_ID","tunnelIp":"100.96.0.10","edge":${EDGE.replace("46.224.171.33", publicAddress)}}
     """.trimIndent()
 
+    /** The same tunnel as [tunnel], its keys in another order (network-access's own order). */
+    fun tunnelReordered() = """
+        {"edge":{"tunnelCidr":"100.96.0.0/24","routedCidrs":["10.231.0.0/20"],"publicKey":"AAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc=",
+         "publicAddress":"46.224.171.33","mtu":1380,"listenPort":47812,"domain":"wohlben.eu","dnsAddress":"100.96.0.1"},
+         "tunnelIp":"100.96.0.10","peerId":"$PEER_ID"}
+    """.trimIndent()
+
+    /** network-access's `getPeer` answer (golden master `a-device-peer-behind-a-gateway-that-routes-the-overlay`). */
+    fun peer(status: String) = """
+        {"id":"$PEER_ID","kind":"DEVICE","management":"CLIENT","name":"pixel-8","publicKey":"$PUBLIC_KEY",
+         "tunnelIp":"100.96.0.10","ownerUserId":"operator","targetId":null,"status":"$status",
+         "createdAt":"2026-01-01T00:00:00Z","createdBy":"operator","revokedAt":null,"revokedBy":null,
+         "revokeReason":null,"configCurrent":true}
+    """.trimIndent()
+
     val KEYS = KeyPairGenerator { WireGuardKeyPair(PRIVATE_KEY, PUBLIC_KEY) }
 }
 

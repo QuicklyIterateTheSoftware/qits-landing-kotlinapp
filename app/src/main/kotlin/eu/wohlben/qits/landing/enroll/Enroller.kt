@@ -52,12 +52,16 @@ sealed interface EnrollFailure {
     data class TryAgain(val retryAfterSeconds: Long?) : EnrollFailure
     data class Refused(val detail: String) : EnrollFailure
     data class Error(val message: String) : EnrollFailure
+
+    /** network-access revoked this phone's peer (or no longer knows it): enroll again. */
+    data object PeerRevoked : EnrollFailure
 }
 
 /**
  * Enrolls the phone with a qits-onboarding device token: makes a key pair, redeems the token with
  * its public key and the name, seals the private key into [store], and then tells the tunnel
  * ([onEnrolled], the controller's `credentialsChanged`) so it comes up with the new credentials.
+ * [revoked] undoes it when network-access no longer has the peer.
  * Neither the token nor the private key is ever logged.
  */
 class Enroller(
@@ -66,6 +70,7 @@ class Enroller(
     private val store: EnrollmentStore,
     private val scope: CoroutineScope,
     private val onEnrolled: () -> Unit,
+    private val onUnenrolled: () -> Unit = {},
     private val log: (String) -> Unit = {},
 ) {
     private val _state = MutableStateFlow<EnrollState>(EnrollState.Loading)
@@ -75,6 +80,17 @@ class Enroller(
     fun restore() {
         val stored = store.load()
         _state.value = if (stored != null) EnrollState.Enrolled(stored.peerId, stored.name) else EnrollState.NotEnrolled
+    }
+
+    /**
+     * network-access revoked the peer (the tunnel refresh found it so): drops the enrollment, then
+     * [onUnenrolled] (drop the session, take the tunnel down), and the pane shows the token field
+     * with why.
+     */
+    fun revoked() {
+        store.clear()
+        onUnenrolled()
+        _state.value = EnrollState.Failed(EnrollFailure.PeerRevoked)
     }
 
     /** Starts an enrollment on [scope]; the pane follows [state]. */

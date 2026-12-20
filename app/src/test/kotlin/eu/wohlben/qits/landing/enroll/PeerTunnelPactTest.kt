@@ -12,17 +12,19 @@ import au.com.dius.pact.core.model.annotations.Pact
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 
 /**
- * The tunnel refresh's `getPeerTunnel` on qits-network-access, written to
- * `pacts/qits-landing-kotlinapp_qits-network-access-service.json`. State and answer are the golden
- * master `a-device-peer-behind-a-gateway-that-routes-the-overlay/getPeerTunnel.json` (the one with
- * `routedCidrs`, which the tunnel core routes). The app makes this call only with a signed-in
- * bearer, which sign-in (qits-4201) will supply; like the CLI's row, the pact leaves the
+ * The tunnel refresh's reads on qits-network-access, written to
+ * `pacts/qits-landing-kotlinapp_qits-network-access-service.json`: `getPeer` (is the peer still
+ * ACTIVE?) and `getPeerTunnel`. State and answers are the golden masters
+ * `a-device-peer-behind-a-gateway-that-routes-the-overlay/getPeer.json` and `getPeerTunnel.json`
+ * (the one with `routedCidrs`, which the tunnel core routes). The app makes these calls only with
+ * the signed-in person's bearer (sign-in, qits-4201); like the CLI's rows, the pact leaves the
  * Authorization header out (the provider's verification signs its own caller in), and
  * TunnelRefresherTest holds that the bearer is sent.
  */
@@ -33,6 +35,23 @@ class PeerTunnelPactTest {
         const val PROVIDER = "qits-network-access-service"
         const val STATE = "a device peer behind a gateway that routes the overlay"
     }
+
+    @Pact(consumer = CONSUMER)
+    fun getPeer(builder: PactDslWithProvider): V4Pact = builder
+        .given(STATE, mapOf("peerId" to Fixtures.PEER_ID))
+        .uponReceiving("refresh the tunnel: getPeer")
+        .method("GET")
+        .pathFromProviderState("/network-access/api/peers/\${peerId}", "/network-access/api/peers/${Fixtures.PEER_ID}")
+        .willRespondWith()
+        .status(200)
+        .matchHeader("Content-Type", "application/json.*", "application/json")
+        .body(
+            PactDslJsonBody()
+                .uuid("id", Fixtures.PEER_ID)
+                .stringType("status", "ACTIVE"),
+        )
+        .toPact(V4Pact::class.java)
+        .referencing(PROVIDER, "getPeer", mapOf("kind" to "event", "event" to "onStart"))
 
     @Pact(consumer = CONSUMER)
     fun getPeerTunnel(builder: PactDslWithProvider): V4Pact = builder
@@ -62,10 +81,19 @@ class PeerTunnelPactTest {
         .referencing(PROVIDER, "getPeerTunnel", mapOf("kind" to "event", "event" to "onStart"))
 
     @Test
+    @PactTestFor(pactMethod = "getPeer")
+    fun `the peer's status says whether it is active`(server: MockServer) = runBlocking {
+        val client = PeerTunnelClient(OkHttpClient(), "${server.getUrl()}/".toHttpUrl())
+
+        assertEquals(PeerResult.Active, client.peer(Fixtures.PEER_ID))
+    }
+
+    @Test
+    @PactTestFor(pactMethod = "getPeerTunnel")
     fun `the peer's tunnel is one the core takes`(server: MockServer) = runBlocking {
         val client = PeerTunnelClient(OkHttpClient(), "${server.getUrl()}/".toHttpUrl())
 
-        val result = client.tunnel(Fixtures.PEER_ID, "access-token")
+        val result = client.tunnel(Fixtures.PEER_ID)
 
         val tunnel = assertInstanceOf(PeerTunnelResult.Tunnel::class.java, result)
         assertTrue(tunnel.tunnelJson.contains("routedCidrs"))

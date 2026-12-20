@@ -1,0 +1,249 @@
+{
+  "consumer": {
+    "name": "qits-landing-kotlinapp"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-idp-service",
+            "operationId": "issueToken"
+          },
+          "qits-trigger": {
+            "app": "qits-landing-kotlinapp",
+            "event": "onStart",
+            "kind": "event"
+          }
+        },
+        "testname": "eu.wohlben.qits.landing.auth.IdpTokenPactTest.the refresh answers a rotated pair(MockServer)",
+        "text": [
+
+        ]
+      },
+      "description": "renew the session: issueToken",
+      "key": "ec2b4c72",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an android app session to refresh",
+          "params": {
+            "clientId": "qits-android",
+            "peerId": "00000000-0000-4000-8000-0000000000aa",
+            "refreshToken": "0000000000000000000000000000000000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "grant_type=refresh_token&client_id=qits-android&refresh_token=0000000000000000000000000000000000000000001",
+          "contentType": "application/x-www-form-urlencoded",
+          "contentTypeHint": "DEFAULT",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/x-www-form-urlencoded"
+          ]
+        },
+        "method": "POST",
+        "path": "/idp/token"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "access_token": "opaque",
+            "expires_in": 900,
+            "refresh_expires_in": 2592000,
+            "refresh_token": "opaque"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.access_token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.expires_in": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.refresh_expires_in": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.refresh_token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-idp-service",
+            "operationId": "issueToken"
+          },
+          "qits-trigger": {
+            "app": "qits-landing-kotlinapp",
+            "interaction": "sign-in",
+            "kind": "ui",
+            "route": "home"
+          }
+        },
+        "testname": "eu.wohlben.qits.landing.auth.IdpTokenPactTest.the code exchange answers both tokens(MockServer)",
+        "text": [
+
+        ]
+      },
+      "description": "sign in: issueToken",
+      "key": "fb2f5547",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an authorization code issued to the android app",
+          "params": {
+            "clientId": "qits-android",
+            "code": "0000000000000000000000000000000000000000001",
+            "codeVerifier": "contract-verifier-0123456789-abcdefghijklmnopqrstuvwxyz",
+            "peerId": "00000000-0000-4000-8000-0000000000aa",
+            "redirectUri": "http://127.0.0.1/qits-android/callback"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": "grant_type=authorization_code&client_id=qits-android&code=0000000000000000000000000000000000000000001&redirect_uri=http://127.0.0.1/qits-android/callback&code_verifier=contract-verifier-0123456789-abcdefghijklmnopqrstuvwxyz",
+          "contentType": "application/x-www-form-urlencoded",
+          "contentTypeHint": "DEFAULT",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/x-www-form-urlencoded"
+          ]
+        },
+        "method": "POST",
+        "path": "/idp/token"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "access_token": "opaque",
+            "expires_in": 900,
+            "refresh_expires_in": 2592000,
+            "refresh_token": "opaque"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.access_token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.expires_in": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.refresh_expires_in": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.refresh_token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pact-jvm": {
+      "version": "4.6.21"
+    },
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-idp-service"
+  }
+}

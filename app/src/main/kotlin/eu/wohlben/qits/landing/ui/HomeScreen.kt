@@ -27,6 +27,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import eu.wohlben.qits.landing.AppInfo
 import eu.wohlben.qits.landing.R
+import eu.wohlben.qits.landing.auth.SessionState
+import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.EnrollState
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.update.UpdateState
@@ -35,7 +37,8 @@ import java.time.temporal.ChronoUnit
 
 /**
  * The home pane: the app's name, its version, the estate it was built for and the tunnel's state;
- * while the phone is not enrolled, the enrollment form ([EnrollCard]).
+ * while the phone is not enrolled, the enrollment form ([EnrollCard]); once it is, sign-in
+ * ([SignInCard]) until a person is signed in, then who is and Sign out.
  * [foregrounds] changes every time the app comes to the front; what the pane loads is keyed on
  * it, so the pane refreshes on every onStart.
  */
@@ -48,6 +51,10 @@ fun HomeScreen(
     enroll: EnrollState,
     defaultDeviceName: String,
     onEnroll: (token: String, name: String) -> Unit,
+    session: SessionState,
+    signIn: SignInState,
+    onSignIn: () -> Unit,
+    onSignOut: () -> Unit,
     onAcceptUpdate: () -> Unit,
     onDismissUpdate: () -> Unit,
     onAllowInstalls: () -> Unit,
@@ -89,11 +96,24 @@ fun HomeScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             when (enroll) {
-                is EnrollState.Enrolled -> Text(
-                    text = stringResource(R.string.enrolled_as, enroll.name),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                is EnrollState.Enrolled -> {
+                    Text(
+                        text = stringResource(R.string.enrolled_as, enroll.name),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    when (session) {
+                        SessionState.SignedIn -> Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(text = stringResource(R.string.signed_in), style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) }
+                        }
+                        is SessionState.SignedOut -> SignInCard(session, signIn, onSignIn)
+                        SessionState.Loading -> Unit
+                    }
+                }
                 EnrollState.NotEnrolled, EnrollState.Enrolling, is EnrollState.Failed ->
                     EnrollCard(enroll, defaultDeviceName, onEnroll)
                 EnrollState.Loading -> Unit
@@ -117,6 +137,28 @@ private fun tunnelText(state: TunnelController.State): String = when (state) {
     TunnelController.State.Starting -> stringResource(R.string.tunnel_starting)
     is TunnelController.State.Up -> stringResource(R.string.tunnel_up, state.proxyPort)
     is TunnelController.State.Failed -> stringResource(R.string.tunnel_failed, state.message)
+}
+
+/** Sign-in, once the phone is enrolled and nobody is signed in: why, and the button. */
+@Composable
+private fun SignInCard(session: SessionState.SignedOut, signIn: SignInState, onSignIn: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(text = stringResource(R.string.sign_in_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = stringResource(if (session.expired) R.string.sign_in_expired else R.string.sign_in_explain),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            (signIn as? SignInState.Failed)?.let {
+                Text(
+                    text = stringResource(R.string.sign_in_failed, it.reason),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Button(onClick = onSignIn) { Text(stringResource(R.string.sign_in_accept)) }
+        }
+    }
 }
 
 /** The self-update's offer and progress; nothing while there is nothing to say. */
@@ -167,6 +209,10 @@ private fun HomeScreenPreview() {
             enroll = EnrollState.NotEnrolled,
             defaultDeviceName = "pixel-8",
             onEnroll = { _, _ -> },
+            session = SessionState.Loading,
+            signIn = SignInState.Idle,
+            onSignIn = {},
+            onSignOut = {},
             onAcceptUpdate = {},
             onDismissUpdate = {},
             onAllowInstalls = {},

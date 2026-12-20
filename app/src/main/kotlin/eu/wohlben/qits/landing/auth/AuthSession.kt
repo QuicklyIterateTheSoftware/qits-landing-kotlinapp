@@ -1,0 +1,163 @@
+package eu.wohlben.qits.landing.auth
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import okhttp3.Interceptor
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+
+/** Whether a person is signed in on the phone, for the home pane. */
+sealed interface SessionState {
+    /** Not read yet ([AuthSession.restore] has not run). */
+    data object Loading : SessionState
+
+    /** No session. [expired]: the idp ended it (`invalid_grant`: spent, expired, or the peer revoked). */
+    data class SignedOut(val expired: Boolean = false) : SessionState
+
+    data object SignedIn : SessionState
+}
+
+/** A call that needs a bearer, while nobody is signed in. */
+class NotSignedInException : IOException("nobody is signed in")
+
+/**
+ * The signed-in session: the access token in memory only, the rotating refresh token sealed in
+ * [store]. Every method is blocking and synchronized, so two calls never spend one refresh token
+ * (the idp revokes the whole family when one is reused): call them off the main thread.
+ *
+ * On `invalid_grant` the tokens are dropped and [state] says [SessionState.SignedOut] with
+ * `expired`, which shows sign-in again. Neither token is ever logged.
+ */
+class AuthSession(
+    private val tokens: TokenClient,
+    private val store: SessionStore,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val log: (String) -> Unit = {},
+) {
+    private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
+    val state: StateFlow<SessionState> = _state.asStateFlow()
+
+    private var access: String? = null
+    private var accessExpiresAt = 0L
+    private var refreshToken: String? = null
+
+    /** Whether a refresh token is held (the access token may still need renewing). */
+    val isSignedIn: Boolean get() = _state.value == SessionState.SignedIn
+
+    /** Reads the sealed refresh token: call once at start, off the main thread. */
+    @Synchronized
+    fun restore() {
+        refreshToken = store.load()
+        _state.value = if (refreshToken != null) SessionState.SignedIn else SessionState.SignedOut()
+    }
+
+    /** Exchanges a sign-in's code; on success the person is signed in. */
+    @Synchronized
+    fun complete(code: String, verifier: String): TokenResult {
+        val result = tokens.exchange(code, verifier)
+        if (result is TokenResult.Issued) {
+            accept(result.tokens)
+            log("session: signed in")
+        }
+        return result
+    }
+
+    /**
+     * A valid access token: the one in memory, or a fresh one from the refresh token. Null when
+     * nobody is signed in (or the idp just ended the session); throws [IOException] when the idp
+     * cannot be asked, and the session stays.
+     */
+    @Synchronized
+    fun accessToken(): String? {
+        if (_state.value == SessionState.Loading) restore()
+        val current = access
+        if (current != null && clock() < accessExpiresAt) return current
+        return renewLocked()
+    }
+
+    /**
+     * A call with [rejected] answered 401: a fresh access token, unless another call renewed it in
+     * the meantime (then that one). Null when the session ended; throws [IOException] when the idp
+     * cannot be asked.
+     */
+    @Synchronized
+    fun renewAfterRejection(rejected: String): String? {
+        val current = access
+        if (current != null && current != rejected && clock() < accessExpiresAt) return current
+        return renewLocked()
+    }
+
+    /** Drops both tokens: sign out, or the idp ended the session ([expired]). */
+    @Synchronized
+    fun signOut(expired: Boolean = false) {
+        access = null
+        accessExpiresAt = 0
+        refreshToken = null
+        store.clear()
+        _state.value = SessionState.SignedOut(expired)
+    }
+
+    private fun renewLocked(): String? {
+        val refresh = refreshToken ?: return null
+        return when (val result = tokens.refresh(refresh)) {
+            is TokenResult.Issued -> {
+                accept(result.tokens)
+                access
+            }
+            is TokenResult.InvalidGrant -> {
+                log("session: the idp ended the session (invalid_grant); sign in again")
+                signOut(expired = true)
+                null
+            }
+            is TokenResult.Refused -> {
+                log("session: the refresh was refused (${result.error}); sign in again")
+                signOut(expired = true)
+                null
+            }
+            is TokenResult.Failed -> throw IOException("the session cannot be renewed: ${result.reason}")
+        }
+    }
+
+    private fun accept(issued: Tokens) {
+        access = issued.accessToken
+        // Renewed a little early, so a token never expires on its way to the service.
+        accessExpiresAt = clock() + (issued.expiresInSeconds - EARLY_SECONDS).coerceAtLeast(0) * 1000
+        refreshToken = issued.refreshToken
+        try {
+            store.save(issued.refreshToken)
+        } catch (e: Exception) {
+            // Kept in memory for this process; the next start signs in again.
+            log("session: the refresh token cannot be stored (${e.javaClass.simpleName})")
+        }
+        _state.value = SessionState.SignedIn
+    }
+
+    private companion object {
+        const val EARLY_SECONDS = 30L
+    }
+}
+
+/**
+ * Adds the session's bearer to every call of the client it is on, and on a 401 renews the access
+ * token once and tries again. Without a session the call fails with [NotSignedInException] before
+ * it leaves the phone.
+ */
+class BearerInterceptor(private val session: AuthSession) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val token = session.accessToken() ?: throw NotSignedInException()
+        val response = chain.proceed(request.withBearer(token))
+        if (response.code != 401) return response
+        val renewed = try {
+            session.renewAfterRejection(token)
+        } catch (e: IOException) {
+            null
+        } ?: return response
+        response.close()
+        return chain.proceed(request.withBearer(renewed))
+    }
+
+    private fun Request.withBearer(token: String): Request = newBuilder().header("Authorization", "Bearer $token").build()
+}

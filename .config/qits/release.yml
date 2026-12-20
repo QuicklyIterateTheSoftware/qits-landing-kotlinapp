@@ -17,5 +17,8 @@ contracts:
   pacts:
     # Enrollment's redeem (qits-4200).
     qits-onboarding-goservice: { packages: [maven] }
-    # The tunnel refresh's getPeerTunnel, called once sign-in (qits-4201) supplies a bearer.
+    # The tunnel refresh's getPeer and getPeerTunnel, with the signed-in person's bearer (qits-4201).
     qits-network-access-service: { packages: [maven] }
+    # Sign-in's code exchange and refresh (issueToken, client qits-android, qits-4201).
+    # qits-idp-goservice verifies consumer pacts under the provider name qits-idp-service.
+    qits-idp-service: { packages: [maven] }

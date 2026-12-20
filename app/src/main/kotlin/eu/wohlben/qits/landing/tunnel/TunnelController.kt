@@ -59,6 +59,14 @@ class TunnelController(
      */
     val foregrounds: StateFlow<Long> = _foregrounds.asStateFlow()
 
+    private val _inFront = MutableStateFlow(false)
+
+    /**
+     * Whether the app is in front, the tunnel's lifecycle: true from [onStart] to [onStop]. Work
+     * that lives as long as the tunnel (the config refresh) collects it.
+     */
+    val inFront: StateFlow<Boolean> = _inFront.asStateFlow()
+
     /** The proxy's port while the tunnel is up, else null. */
     val proxyPort: Int? get() = (_state.value as? State.Up)?.proxyPort
 
@@ -71,11 +79,13 @@ class TunnelController(
     override fun onStart(owner: LifecycleOwner) {
         wanted = true
         reconcile(restart = false)
+        _inFront.value = true
         _foregrounds.update { it + 1 }
     }
 
     override fun onStop(owner: LifecycleOwner) {
         wanted = false
+        _inFront.value = false
         reconcile(restart = false)
     }
 

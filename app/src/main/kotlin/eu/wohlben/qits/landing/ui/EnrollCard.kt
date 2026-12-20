@@ -111,4 +111,5 @@ private fun failureText(reason: EnrollFailure): String = when (reason) {
         ?: stringResource(R.string.enroll_failed_try_again)
     is EnrollFailure.Refused -> stringResource(R.string.enroll_failed_bad_request, reason.detail)
     is EnrollFailure.Error -> stringResource(R.string.enroll_failed_error, reason.message)
+    EnrollFailure.PeerRevoked -> stringResource(R.string.enroll_failed_peer_revoked)
 }

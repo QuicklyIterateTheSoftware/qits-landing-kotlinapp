@@ -28,6 +28,17 @@
     <string name="enroll_failed_try_again_after">The server is busy. Try again in %1$d s.</string>
     <string name="enroll_failed_bad_request">The server refused the request: %1$s</string>
     <string name="enroll_failed_error">Enrollment failed: %1$s</string>
+    <string name="enroll_failed_peer_revoked">This phone\'s peer was revoked; enroll again.</string>
+    <string name="sign_in_title">Sign in</string>
+    <string name="sign_in_explain">Sign in through the tunnel to use the platform from this phone.</string>
+    <string name="sign_in_expired">Your session ended. Sign in again.</string>
+    <string name="sign_in_accept">Sign in</string>
+    <string name="sign_in_failed">The sign-in failed: %1$s</string>
+    <string name="sign_in_cancel">Cancel</string>
+    <string name="sign_in_waiting_for_tunnel">Waiting for the tunnel…</string>
+    <string name="sign_in_no_proxy">This phone\'s WebView cannot send the sign-in through the tunnel. Update Android System WebView and try again.</string>
+    <string name="signed_in">Signed in</string>
+    <string name="sign_out">Sign out</string>
     <string name="update_available">Version %1$s is available.</string>
     <string name="update_needs_permission">Allow qits to install apps to update it.</string>
     <string name="update_downloading">Downloading the update… %1$d%%</string>

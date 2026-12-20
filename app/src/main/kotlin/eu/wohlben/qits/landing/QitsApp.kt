@@ -3,8 +3,14 @@ package eu.wohlben.qits.landing
 import android.app.Application
 import android.util.Log
 import androidx.lifecycle.ProcessLifecycleOwner
+import eu.wohlben.qits.landing.auth.AndroidClient
+import eu.wohlben.qits.landing.auth.AuthSession
+import eu.wohlben.qits.landing.auth.BearerInterceptor
+import eu.wohlben.qits.landing.auth.SessionState
+import eu.wohlben.qits.landing.auth.SessionStore
+import eu.wohlben.qits.landing.auth.SignIn
+import eu.wohlben.qits.landing.auth.TokenClient
 import eu.wohlben.qits.landing.enroll.AndroidKeystoreWrapper
-import eu.wohlben.qits.landing.enroll.BearerSource
 import eu.wohlben.qits.landing.enroll.Enroller
 import eu.wohlben.qits.landing.enroll.EnrollmentStore
 import eu.wohlben.qits.landing.enroll.GomobileKeyPairGenerator
@@ -22,6 +28,7 @@ import eu.wohlben.qits.landing.update.UpdateChecker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.File
@@ -44,9 +51,24 @@ class QitsApp : Application() {
         private set
 
     /**
-     * Refreshes the stored tunnel JSON with network-access's `getPeerTunnel` on every start, once a
-     * signed-in bearer exists. Sign-in is qits-4201: until then [BearerSource.NONE] keeps it from
-     * calling anything.
+     * The signed-in session (qits-4201): the access token in memory, the refresh token sealed by a
+     * Keystore key of its own (`qits-session-wrap`) in `noBackupFilesDir/session.json`.
+     */
+    lateinit var session: AuthSession
+        private set
+
+    /** The proxied WebView sign-in with client `qits-android`, bound to the enrolled peer. */
+    lateinit var signIn: SignIn
+        private set
+
+    /** [http] with the session's bearer, renewed once on a 401: for the estate's APIs. */
+    lateinit var authenticated: OkHttpClient
+        private set
+
+    /**
+     * Keeps the stored tunnel JSON current (the peer is managed `CLIENT`): on every start and every
+     * 15 minutes while the app is in front and signed in, it asks network-access for the peer and
+     * its tunnel, restarts the tunnel on a changed one and unenrolls on a revoked peer.
      */
     lateinit var tunnelRefresher: TunnelRefresher
         private set
@@ -75,24 +97,44 @@ class QitsApp : Application() {
         enrollment = EnrollmentStore(File(noBackupFilesDir, "enrollment.json"), AndroidKeystoreWrapper(), log)
         tunnel = TunnelController(GomobileTunnelCore(log), enrollment, scope, log)
         http = TunnelHttp.client(tunnel)
+        session = AuthSession(
+            tokens = TokenClient(http, AndroidClient.tokenUrl(info.domain)),
+            store = SessionStore(File(noBackupFilesDir, "session.json"), AndroidKeystoreWrapper(SESSION_KEY_ALIAS), log),
+            log = log,
+        )
+        authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
+        signIn = SignIn(session, AndroidClient.authorizeUrl(info.domain), scope, log)
         enroller = Enroller(
             keys = GomobileKeyPairGenerator,
             redeem = RedeemClient(direct, RedeemClient.url(info.domain)),
             store = enrollment,
             scope = scope,
             onEnrolled = tunnel::credentialsChanged,
-            log = log,
-        )
-        scope.launch { enroller.restore() }
-        tunnelRefresher = TunnelRefresher(
-            client = PeerTunnelClient(http, PeerTunnelClient.base(info.domain)),
-            store = enrollment,
-            bearer = BearerSource.NONE,
-            onChanged = tunnel::credentialsChanged,
+            onUnenrolled = {
+                session.signOut()
+                tunnel.credentialsChanged()
+            },
             log = log,
         )
         scope.launch {
-            tunnel.foregrounds.collect { if (it > 0) tunnelRefresher.refresh() }
+            enroller.restore()
+            session.restore()
+            // A session without its peer is bound to a peer that is gone: drop it.
+            if (!enrollment.isEnrolled && session.isSignedIn) session.signOut()
+        }
+        tunnelRefresher = TunnelRefresher(
+            client = PeerTunnelClient(authenticated, PeerTunnelClient.base(info.domain)),
+            store = enrollment,
+            signedIn = { session.isSignedIn },
+            onChanged = tunnel::credentialsChanged,
+            onRevoked = enroller::revoked,
+            log = log,
+        )
+        // Lives as the tunnel does: from onStart to onStop, and only with a session.
+        scope.launch {
+            tunnelRefresher.keepCurrent(
+                combine(tunnel.inFront, session.state) { front, signed -> front && signed == SessionState.SignedIn },
+            )
         }
         // Connections to a stopped tunnel's proxy are dead: drop them, the next start has a new port.
         scope.launch {
@@ -113,5 +155,8 @@ class QitsApp : Application() {
 
     private companion object {
         const val TAG = "qits"
+
+        /** The Keystore alias of the session's wrapping key, apart from the enrollment's. */
+        const val SESSION_KEY_ALIAS = "qits-session-wrap"
     }
 }

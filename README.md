@@ -2,8 +2,8 @@
 
 The qits Android app (epic qits-2397): Kotlin, Jetpack Compose with Material 3, one Gradle module
 `app`. For now it shows a placeholder home screen with the app's name, version and the estate it was
-built for, the tunnel's state and, until the phone is enrolled, the enrollment form. Sign-in and the
-panes follow as their own tasks.
+built for, the tunnel's state and, until the phone is enrolled, the enrollment form; once it is,
+sign-in. The panes follow as their own tasks.
 
 ## The tunnel, bound to focus
 
@@ -54,17 +54,79 @@ onboarding page, which shows it as a QR code of the redeem page's link.
   and the tunnel comes up as it does on every `onStart`. On every later start the controller reads
   the stored tunnel JSON and opens the key. A file that cannot be read, or a Keystore key that is
   gone (the app's data cleared), means enrolling again.
-- **The tunnel refresh.** `TunnelRefresher` asks qits-network-access's `getPeerTunnel`
-  (`GET https://network-access.qits.<domain>/network-access/api/peers/{peerId}/tunnel`, through the
-  tunnel) on every start, stores a changed answer and restarts the tunnel with it. That call needs
-  the signed-in person's bearer, which sign-in (qits-4201) brings: until then `BearerSource.NONE`
-  answers nothing and the refresher calls nothing.
+- **The tunnel refresh.** Once a person is signed in, the app keeps its own config current (see
+  "Keeping the config current").
 
-The pacts: `RedeemPactTest` (qits-onboarding-goservice, `redeemToken` in the state "an active
-device token to redeem") and `PeerTunnelPactTest` (qits-network-access-service, `getPeerTunnel` in
-"a device peer behind a gateway that routes the overlay"), both from the providers' golden masters.
-pact-jvm names a file `<consumer>-<provider>.json`; the test task renames it to
-`pacts/qits-landing-kotlinapp_<provider>.json`.
+## Sign-in
+
+After enrollment, with no session, the home pane shows "Sign in" (epic qits-2397, "Sign-in and
+enrollment", steps 4-5; the idp side is qits-4184).
+
+- **The WebView, through the tunnel.** `SignInScreen` sets `androidx.webkit.ProxyController
+  .setProxyOverride` (feature `PROXY_OVERRIDE`) to `127.0.0.1:<proxyPort>`, and only once that is
+  applied opens the authorize URL; a new port (the tunnel restarted) sets it again, and leaving the
+  screen clears it. A Custom Tab cannot be used: it is the system browser, which does not see an
+  in-app tunnel. A WebView without `PROXY_OVERRIDE` says so and never loads the idp directly.
+- **The request** (`auth/Pkce.kt`): `GET https://idp.qits.<domain>/idp/authorize?client_id=qits-android
+  &response_type=code&redirect_uri=http://127.0.0.1/qits-android/callback&code_challenge=<S256>
+  &code_challenge_method=S256&peer_id=<enrolled peerId>&state=<random>`. The verifier and the state
+  are 32 random bytes each (43 base64url characters) and live only in memory. The redirect is
+  exactly the one the idp admits for this client (no port); the idp binds the code and the refresh
+  family to `peer_id`.
+- **The callback.** Every URL the WebView is about to load goes to `SignIn.onNavigation` first
+  (`shouldOverrideUrlLoading`, and `shouldInterceptRequest` and `onPageStarted` as a net): the
+  redirect URI is never loaded. Its `state` must be the attempt's (compared in constant time), or
+  nothing is exchanged; an `error` is shown; a `code` is exchanged once, even when the WebView
+  reports the redirect twice.
+- **The exchange and the refresh** (`TokenClient`): `POST https://idp.qits.<domain>/idp/token`,
+  form-encoded, `grant_type=authorization_code&client_id=qits-android&code&redirect_uri&code_verifier`
+  and `grant_type=refresh_token&client_id=qits-android&refresh_token`, through the proxied client
+  (`QitsApp.http`), never directly.
+- **The tokens** (`AuthSession`). The access token stays in memory (renewed 30 s before its
+  `expires_in`). The rotating refresh token is sealed with AES-256-GCM under a Keystore key of its
+  own (alias `qits-session-wrap`, the enrollment key's twin) in `noBackupFilesDir/session.json`
+  (`SessionStore`). Renewals are serialized: the idp revokes the whole family when a refresh token
+  is reused. Neither token is ever logged.
+- **Calls with the bearer.** `QitsApp.authenticated` is `http` plus `BearerInterceptor`: it adds
+  `Authorization: Bearer <access>`, and on a 401 renews once and repeats the call. Without a session
+  a call fails with `NotSignedInException` before it leaves the phone.
+- **The end of a session.** `invalid_grant` on a refresh (spent, expired after the web session's
+  720 h idle / 2160 h absolute, or revoked, as the idp does when network-access revokes the peer)
+  drops both tokens, and the home pane says the session ended and shows sign-in again. A refresh
+  the idp cannot answer keeps the session. "Sign out" drops both tokens. A session found without
+  an enrollment (bound to a peer that is gone) is dropped at start.
+
+## Keeping the config current
+
+The redeem says `client: "qits-app"`, so the peer is managed `CLIENT`: nobody updates its config
+but the app, as the CLI does for its companion (`qits network-access status`). `TunnelRefresher`
+runs, with a session, on every start and every 15 minutes while the app is in front: its loop
+(`keepCurrent`) follows `TunnelController.inFront` (true from `onStart` to `onStop`, the tunnel's
+own lifecycle) and the session, and stops at `onStop` or sign-out. Each round, with the person's
+bearer and through the tunnel:
+
+1. `getPeer` (`GET https://network-access.qits.<domain>/network-access/api/peers/{peerId}`): a
+   `status` other than `ACTIVE`, or network-access's own 404 (JSON with a `message`; a 404 from
+   anything on the way does not count), means the peer is revoked or gone. Like the CLI, the app
+   reads the status here: `getPeerTunnel` still answers 200 for a revoked peer.
+2. `getPeerTunnel` (`…/peers/{peerId}/tunnel`): compared with the stored tunnel JSON as JSON (key
+   order and whitespace do not matter). A different one is stored and the tunnel restarts on it
+   (`credentialsChanged`); the same one changes nothing. Its own 404 is a gone peer too.
+
+A revoked or gone peer drops the enrollment and the session, takes the tunnel down, and the enroll
+card says "This phone's peer was revoked; enroll again." Anything else (a refusal, a 5xx, no
+tunnel, an answer for another peer or one that is no tunnel) keeps the current config, and the
+next interval tries again.
+
+## Pacts
+
+`RedeemPactTest` (qits-onboarding-goservice, `redeemToken` in the state "an active device token to
+redeem from the qits app"), `PeerTunnelPactTest` (qits-network-access-service, `getPeer` and
+`getPeerTunnel` in "a device peer behind a gateway that routes the overlay") and `IdpTokenPactTest`
+(`issueToken` in "an authorization code issued to the android app" and "an android app session to
+refresh"), all from the providers' golden masters. The idp's provider name is `qits-idp-service`:
+qits-idp-goservice verifies every consumer's pact under it. pact-jvm names a file
+`<consumer>-<provider>.json`; the test task renames it to `pacts/qits-landing-kotlinapp_<provider>.json`.
 
 ## Self-update
 

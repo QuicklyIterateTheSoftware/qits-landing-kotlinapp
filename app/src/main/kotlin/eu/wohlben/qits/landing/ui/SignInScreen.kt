@@ -1,0 +1,147 @@
+package eu.wohlben.qits.landing.ui
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
+import eu.wohlben.qits.landing.R
+import eu.wohlben.qits.landing.auth.Callback
+import java.io.ByteArrayInputStream
+
+/**
+ * The sign-in, in an in-app WebView whose every request goes through the tunnel
+ * (`ProxyController.setProxyOverride` to 127.0.0.1:[proxyPort]): a Custom Tab is the system
+ * browser, which cannot see an in-app tunnel. It opens [authorizeUrl]; every URL the WebView is
+ * about to load goes to [onNavigation] first, and the redirect to the loopback callback is never
+ * loaded. While [exchanging] the code, it shows progress over the page.
+ */
+@Composable
+fun SignInScreen(
+    authorizeUrl: String,
+    proxyPort: Int?,
+    exchanging: Boolean,
+    onNavigation: (String) -> Boolean,
+    onCancel: () -> Unit,
+) {
+    BackHandler(onBack = onCancel)
+    val navigation by rememberUpdatedState(onNavigation)
+    Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            when {
+                !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ->
+                    Notice(stringResource(R.string.sign_in_no_proxy), onCancel)
+                proxyPort == null -> Notice(stringResource(R.string.sign_in_waiting_for_tunnel), onCancel, busy = true)
+                else -> ProxiedWebView(authorizeUrl, proxyPort, onNavigation = { navigation(it) })
+            }
+            if (exchanging) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Notice(text: String, onCancel: () -> Unit, busy: Boolean = false) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (busy) CircularProgressIndicator()
+        Text(text = text, style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = onCancel) { Text(stringResource(R.string.sign_in_cancel)) }
+    }
+}
+
+/**
+ * Sets the process-wide WebView proxy to the tunnel's port, and only then loads [url]; a new port
+ * (the tunnel restarted) sets it again and reloads. Cleared when the screen goes.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun ProxiedWebView(url: String, proxyPort: Int, onNavigation: (String) -> Boolean) {
+    var proxied by remember(proxyPort) { mutableStateOf(false) }
+    DisposableEffect(proxyPort) {
+        val main = Handler(Looper.getMainLooper())
+        val config = ProxyConfig.Builder()
+            .addProxyRule("127.0.0.1:$proxyPort")
+            .build()
+        ProxyController.getInstance().setProxyOverride(config, main::post) { proxied = true }
+        onDispose {
+            proxied = false
+            ProxyController.getInstance().clearProxyOverride(main::post) {}
+        }
+    }
+    if (!proxied) {
+        Box(modifier = Modifier.fillMaxSize()) { CircularProgressIndicator(modifier = Modifier.align(Alignment.Center)) }
+        return
+    }
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context ->
+            WebView(context).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                webViewClient = CallbackClient(onNavigation)
+                loadUrl(url)
+            }
+        },
+        onRelease = { it.destroy() },
+    )
+}
+
+/**
+ * Hands every URL to the sign-in before the WebView loads it. A server redirect normally reaches
+ * [shouldOverrideUrlLoading]; [shouldInterceptRequest] (a background thread) and [onPageStarted]
+ * also catch it, so the loopback callback is never fetched. The sign-in handles it once.
+ */
+private class CallbackClient(private val onNavigation: (String) -> Boolean) : WebViewClient() {
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+        onNavigation(request.url.toString())
+
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url.toString()
+        if (!Callback.isCallback(url)) return null
+        main.post { onNavigation(url) }
+        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+    }
+
+    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        if (Callback.isCallback(url)) {
+            view.stopLoading()
+            onNavigation(url)
+        }
+    }
+}
