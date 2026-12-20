@@ -30,7 +30,7 @@ import org.junit.jupiter.api.extension.ExtendWith
 class RedeemPactTest {
     companion object {
         const val PROVIDER = "qits-onboarding-goservice"
-        const val STATE = "an active device token to redeem"
+        const val STATE = "an active device token to redeem from the qits app"
     }
 
     @Pact(consumer = CONSUMER)
@@ -44,7 +44,8 @@ class RedeemPactTest {
             PactDslJsonBody()
                 .stringValue("token", Fixtures.TOKEN)
                 .stringMatcher("publicKey", "[A-Za-z0-9+/]{43}=", Fixtures.PUBLIC_KEY)
-                .stringMatcher("name", "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", "pixel-8"),
+                .stringMatcher("name", "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", "pixel-8")
+                .stringValue("client", "qits-app"),
         )
         .willRespondWith()
         .status(201)

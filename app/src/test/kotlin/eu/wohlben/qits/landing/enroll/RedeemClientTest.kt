@@ -54,10 +54,11 @@ class RedeemClientTest {
         assertNull(request.headers["Authorization"])
         assertTrue(request.headers["Content-Type"]!!.startsWith("application/json"))
         val sent = Json.parseToJsonElement(request.body!!.utf8()).jsonObject
-        assertEquals(setOf("token", "publicKey", "name"), sent.keys)
+        assertEquals(setOf("token", "publicKey", "name", "client"), sent.keys)
         assertEquals(Fixtures.TOKEN, sent["token"]!!.jsonPrimitive.content)
         assertEquals(Fixtures.PUBLIC_KEY, sent["publicKey"]!!.jsonPrimitive.content)
         assertEquals("pixel-8", sent["name"]!!.jsonPrimitive.content)
+        assertEquals("qits-app", sent["client"]!!.jsonPrimitive.content)
     }
 
     @Test

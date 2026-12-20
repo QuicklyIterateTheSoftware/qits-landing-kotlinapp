@@ -23,11 +23,11 @@
         ]
       },
       "description": "enroll: redeemToken",
-      "key": "9ea7a701",
+      "key": "b79f9de4",
       "pending": false,
       "providerStates": [
         {
-          "name": "an active device token to redeem",
+          "name": "an active device token to redeem from the qits app",
           "params": {
             "token": "qits_onb_d_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
           }
@@ -36,6 +36,7 @@
       "request": {
         "body": {
           "content": {
+            "client": "qits-app",
             "name": "pixel-8",
             "publicKey": "AAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc=",
             "token": "qits_onb_d_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"

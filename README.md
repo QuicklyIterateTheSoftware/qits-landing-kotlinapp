@@ -37,12 +37,14 @@ onboarding page, which shows it as a QR code of the redeem page's link.
 - **The name** defaults to the phone's model as a DNS label (`Pixel 8 Pro` becomes `pixel-8-pro`)
   and must stay one: lower-case letters, digits and inner dashes, at most 63, network-access's rule.
 - **The redeem.** `Enroller` makes an X25519 key pair with the tunnel core's
-  `Tunnel.generateKeyPair()` and sends `{token, publicKey, name}` to
+  `Tunnel.generateKeyPair()` and sends `{token, publicKey, name, client: "qits-app"}` to
   `POST https://public.qits.<domain>/onboarding/redeem`, anonymously (no Authorization header)
   and directly (`ApkStore.directClient()`): there is no tunnel yet. A 201 is the tunnel answer
   (`{peerId, tunnelIp, edge}`) plus `kind` and `next`; the app keeps the tunnel part. 403
   (token-refused: used, expired, revoked or unknown) asks for a fresh token, 409 for another name,
   503 says when to retry (`Retry-After`), and 400 shows the server's `detail`.
+- **The client.** The redeem says `client: "qits-app"`, so the peer is managed `CLIENT`: the app refreshes
+  its own config (`TunnelRefresher`), nobody maintains it by hand.
 - **The key.** The private key never leaves the phone and is never logged, nor is the token.
   `EnrollmentStore` seals it with AES-256-GCM under a key in the Android Keystore (alias
   `qits-enrollment-wrap`, non-exportable, no user authentication) and writes one JSON file,

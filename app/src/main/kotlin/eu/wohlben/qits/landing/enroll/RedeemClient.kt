@@ -43,7 +43,7 @@ sealed interface RedeemResult {
 
 /**
  * qits-onboarding's public redeem, `POST https://public.qits.<domain>/onboarding/redeem` with
- * `{token, publicKey, name}`. Anonymous (no Authorization header: the token is the credential) and
+ * `{token, publicKey, name, client}`. Anonymous (no Authorization header: the token is the credential) and
  * direct: there is no tunnel before it answers, so [client] must not be the proxied one. The token
  * goes only into the body; it is never logged, nor put into a reason.
  */
@@ -55,6 +55,7 @@ class RedeemClient(private val client: OkHttpClient, private val url: HttpUrl) {
             put("token", token)
             put("publicKey", publicKey)
             put("name", name)
+            put("client", CLIENT)
         }.toString().toRequestBody(JSON)
         val request = Request.Builder().url(url).post(body).header("Accept", "application/json").build()
         try {
@@ -92,6 +93,8 @@ class RedeemClient(private val client: OkHttpClient, private val url: HttpUrl) {
     }
 
     companion object {
+        /** What the app calls itself, so its peer is managed CLIENT: the app refreshes its own config. */
+        const val CLIENT = "qits-app"
         private val JSON = "application/json".toMediaType()
 
         fun url(domain: String): HttpUrl = "https://public.qits.$domain/onboarding/redeem".toHttpUrl()
