@@ -160,6 +160,28 @@ class AuthSessionTest {
     }
 
     @Test
+    fun `a refusal that is not invalid_grant keeps the session and the same refresh token works later`() {
+        val session = signedIn()
+        answer(400, """{"error":"invalid_request"}""")
+        answer(200, tokens("access-2", "refresh-2"))
+
+        val thrown = assertThrows(IOException::class.java) { session.accessToken() }
+
+        assertTrue(thrown.message!!.contains("invalid_request"))
+        assertEquals(SessionState.SignedIn, session.state.value)
+        assertEquals("refresh-1", store.load())
+        assertEquals("access-2", session.accessToken())
+        assertEquals("refresh_token=refresh-1", server.takeRequest().body!!.utf8().substringAfterLast('&'))
+        assertEquals("refresh_token=refresh-1", server.takeRequest().body!!.utf8().substringAfterLast('&'))
+        assertEquals("refresh-2", store.load())
+    }
+
+    @Test
+    fun `awaitIdle returns when no call is in flight`() {
+        signedIn().awaitIdle()
+    }
+
+    @Test
     fun `sign out drops the tokens`() {
         val session = signedIn()
         session.signOut()

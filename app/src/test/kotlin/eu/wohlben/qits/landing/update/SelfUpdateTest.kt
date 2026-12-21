@@ -30,8 +30,10 @@ class SelfUpdateTest {
     private class FakeInstaller : ApkInstaller {
         var allowed = true
         val installed = mutableListOf<ByteArray>()
+        var events: MutableList<String>? = null
         override fun canInstall() = allowed
         override fun install(apk: File) {
+            events?.add("install")
             installed += apk.readBytes()
         }
     }
@@ -59,7 +61,7 @@ class SelfUpdateTest {
 
     private fun serveApk() = server.enqueue(MockResponse.Builder().code(200).body(Buffer().write(apk)).build())
 
-    private fun selfUpdate(installedVersionCode: Int = 508006): SelfUpdate {
+    private fun selfUpdate(installedVersionCode: Int = 508006, beforeInstall: () -> Unit = {}): SelfUpdate {
         val client = ApkStore.directClient(OkHttpClient())
         return SelfUpdate(
             checker = UpdateChecker(client, server.url("/artifacts/public/apk/$APK_NAME/latest.json"), installedVersionCode),
@@ -67,6 +69,7 @@ class SelfUpdateTest {
             installer = installer,
             downloads = File(dir, "updates"),
             scope = scope,
+            beforeInstall = beforeInstall,
         )
     }
 
@@ -157,5 +160,34 @@ class SelfUpdateTest {
         update.installFinished(success = false, message = "INSTALL_FAILED_UPDATE_INCOMPATIBLE")
 
         assertEquals(UpdateState.Failed("INSTALL_FAILED_UPDATE_INCOMPATIBLE"), update.state.value)
+    }
+
+    @Test
+    fun `beforeInstall runs before the installer gets the APK`() {
+        serveLatest(508007)
+        serveApk()
+        val events = mutableListOf<String>()
+        installer.events = events
+        val update = selfUpdate(beforeInstall = { events += "beforeInstall" })
+        update.check(); update.settle()
+
+        update.accept(); update.settle()
+
+        assertEquals(listOf("beforeInstall", "install"), events)
+    }
+
+    @Test
+    fun `beforeInstall does not run when the download fails`() {
+        serveLatest(508007, sha256 = "ab".repeat(32))
+        serveApk()
+        var ran = false
+        val update = selfUpdate(beforeInstall = { ran = true })
+        update.check(); update.settle()
+
+        update.accept(); update.settle()
+
+        assertInstanceOf(UpdateState.Failed::class.java, update.state.value)
+        assertTrue(!ran)
+        assertTrue(installer.installed.isEmpty())
     }
 }

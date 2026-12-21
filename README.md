@@ -92,8 +92,10 @@ enrollment", steps 4-5; the idp side is qits-4184).
   a call fails with `NotSignedInException` before it leaves the phone.
 - **The end of a session.** `invalid_grant` on a refresh (spent, expired after the web session's
   720 h idle / 2160 h absolute, or revoked, as the idp does when network-access revokes the peer)
-  drops both tokens, and the home pane says the session ended and shows sign-in again. A refresh
-  the idp cannot answer keeps the session. "Sign out" drops both tokens. A session found without
+  drops both tokens, and the home pane says the session ended and shows sign-in again. Only
+  `invalid_grant` ends it: a refresh the idp cannot answer, or refuses for any other reason, keeps
+  the session. The self-update waits for an in-flight token call before it installs, so a rotated
+  refresh token is saved first. "Sign out" drops both tokens. A session found without
   an enrollment (bound to a peer that is gone) is dropped at start.
 
 ## Keeping the config current

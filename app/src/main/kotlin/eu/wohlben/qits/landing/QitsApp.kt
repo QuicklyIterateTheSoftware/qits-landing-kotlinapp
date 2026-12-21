@@ -149,6 +149,7 @@ class QitsApp : Application() {
             installer = installer,
             downloads = File(cacheDir, "updates"),
             scope = scope,
+            beforeInstall = session::awaitIdle,
             log = log,
         )
     }

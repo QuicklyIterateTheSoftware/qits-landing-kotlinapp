@@ -41,7 +41,8 @@ sealed interface UpdateState {
 /**
  * The self-update (owner decision 1: no Play Store, ever). [check] on start reads the public
  * latest.json; when it is newer the UI offers it, and [accept] downloads it, checks its sha256 and
- * hands it to [installer].
+ * hands it to [installer]. [beforeInstall] runs right before the hand-over, which kills the
+ * process: the app uses it to let an in-flight token call save its rotated refresh token first.
  */
 class SelfUpdate(
     private val checker: UpdateChecker,
@@ -49,6 +50,7 @@ class SelfUpdate(
     private val installer: ApkInstaller,
     private val downloads: File,
     private val scope: CoroutineScope,
+    private val beforeInstall: () -> Unit = {},
     private val log: (String) -> Unit = {},
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
@@ -95,6 +97,7 @@ class SelfUpdate(
                     _state.value = UpdateState.Downloading(release, bytes)
                 }
                 _state.value = UpdateState.Installing(release)
+                beforeInstall()
                 installer.install(apk)
             } catch (e: CancellationException) {
                 throw e

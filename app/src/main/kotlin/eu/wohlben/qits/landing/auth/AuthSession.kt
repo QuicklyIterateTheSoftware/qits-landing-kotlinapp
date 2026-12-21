@@ -27,8 +27,10 @@ class NotSignedInException : IOException("nobody is signed in")
  * [store]. Every method is blocking and synchronized, so two calls never spend one refresh token
  * (the idp revokes the whole family when one is reused): call them off the main thread.
  *
- * On `invalid_grant` the tokens are dropped and [state] says [SessionState.SignedOut] with
- * `expired`, which shows sign-in again. Neither token is ever logged.
+ * Only `invalid_grant` ends the session: the tokens are dropped and [state] says
+ * [SessionState.SignedOut] with `expired`, which shows sign-in again. Any other refusal of a
+ * refresh is treated as transient and keeps the session, so a hiccup at the idp never costs a
+ * login. Neither token is ever logged.
  */
 class AuthSession(
     private val tokens: TokenClient,
@@ -66,8 +68,9 @@ class AuthSession(
 
     /**
      * A valid access token: the one in memory, or a fresh one from the refresh token. Null when
-     * nobody is signed in (or the idp just ended the session); throws [IOException] when the idp
-     * cannot be asked, and the session stays.
+     * nobody is signed in (or the idp just ended the session with `invalid_grant`); throws
+     * [IOException] when the idp cannot be asked or refuses the refresh for any other reason, and
+     * the session stays.
      */
     @Synchronized
     fun accessToken(): String? {
@@ -79,14 +82,24 @@ class AuthSession(
 
     /**
      * A call with [rejected] answered 401: a fresh access token, unless another call renewed it in
-     * the meantime (then that one). Null when the session ended; throws [IOException] when the idp
-     * cannot be asked.
+     * the meantime (then that one). Null when the session ended (`invalid_grant`); throws
+     * [IOException] when the idp cannot be asked or refuses the refresh for any other reason.
      */
     @Synchronized
     fun renewAfterRejection(rejected: String): String? {
         val current = access
         if (current != null && current != rejected && clock() < accessExpiresAt) return current
         return renewLocked()
+    }
+
+    /**
+     * Returns once no token call is in flight. Every token call holds the same monitor, and a
+     * finished call has already saved its refresh token. The self-update calls it right before it
+     * hands the APK to the installer, which kills the process, so a rotation the idp has committed
+     * is never lost on the way to session.json.
+     */
+    @Synchronized
+    fun awaitIdle() {
     }
 
     /** Drops both tokens: sign out, or the idp ended the session ([expired]). */
@@ -112,9 +125,9 @@ class AuthSession(
                 null
             }
             is TokenResult.Refused -> {
-                log("session: the refresh was refused (${result.error}); sign in again")
-                signOut(expired = true)
-                null
+                // Not invalid_grant: the refresh token may still be good, so the session stays.
+                log("session: the refresh was refused (${result.error}); keeping the session")
+                throw IOException("the session cannot be renewed: the idp refused the refresh (${result.error})")
             }
             is TokenResult.Failed -> throw IOException("the session cannot be renewed: ${result.reason}")
         }
