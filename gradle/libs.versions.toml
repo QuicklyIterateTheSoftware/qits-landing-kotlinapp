@@ -18,7 +18,7 @@ okhttp = "5.5.1"
 coroutines = "1.11.0"
 kotlinxSerialization = "1.13.0"
 # The tunnel core (qits-network-access-tunnel-golib), an .aar in the platform's Maven repository.
-qitsTunnel = "2026.1219.125200"
+qitsTunnel = "2026.1222.31043"
 junit = "5.14.5"
 # The QR scanner for the enrollment token: zxing-android-embedded's CaptureActivity over zxing core,
 # camera only, no Google Play Services (qits-4200).
