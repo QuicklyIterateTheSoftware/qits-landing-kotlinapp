@@ -30,6 +30,7 @@ android {
         targetSdk = 37
         versionCode = qitsVersionCode
         versionName = qitsVersionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "QITS_DOMAIN", "\"$qitsDomain\"")
     }
 
@@ -81,6 +82,9 @@ dependencies {
     testImplementation(libs.pact.consumer.junit5)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+
+    // The instrumented tests (app/src/androidTest, JUnit 4), run by the release's emulator step.
+    androidTestImplementation(libs.androidx.test.runner)
 }
 
 // JUnit 5 for the JVM unit tests (testDebugUnitTest); their XML lands in
