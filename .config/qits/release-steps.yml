@@ -1,7 +1,6 @@
 # Steps this repository adds to the android-app archetype (qits-release-service docs/release-dsl.md,
-# "Steps"). `check kvm` proves the lease got a usable /dev/kvm from `requires: [kvm]`.
-# `emulator tests` replaces the archetype's step of that name, in its place and with its timeout
-# (qits-4376): ci/emulator-tests.sh says how it differs.
+# "Steps"). `check kvm` proves the lease got a usable /dev/kvm from `requires: [kvm]`; the emulator
+# tests (qits-4205) will run after it.
 build:
   - name: check kvm
     before: build and test
@@ -10,12 +9,3 @@ build:
     script: |
       ls -l /dev/kvm
       test -r /dev/kvm && test -w /dev/kvm || { echo "/dev/kvm is not readable and writable by $(id)" >&2; exit 1; }
-  - name: check emulator script
-    before: build and test
-    memory: 128
-    timeout: 120
-    script: bash ci/emulator-tests-test.sh
-  - name: emulator tests
-    memory: 6000
-    timeout: 1800
-    script: bash ci/emulator-tests.sh

@@ -176,11 +176,11 @@ The APK is at `app/build/outputs/apk/debug/app-debug.apk`; the JUnit XML at
 ## Instrumented tests
 
 `app/src/androidTest` (JUnit 4, `AndroidJUnitRunner`) holds what only a device can show. The
-release's `emulator tests` step runs them on a headless emulator with `ci/emulator-tests.sh`, which
-replaces the android-app archetype's script. The step fails when no instrumented test ran, and copies
+release's `emulator tests` step, the android-app archetype's, runs them on a headless emulator
+because `.config/qits/release.yml` requires `kvm`. It fails when no instrumented test ran, and copies
 their JUnit XML to `target/surefire-reports/TEST-connectedDebugAndroidTest-<n>.xml`, where the
-release's `submit reports` counts them with the unit tests. `ci/emulator-tests-test.sh` tests the
-script without an emulator. With a device attached: `gradle connectedDebugAndroidTest`.
+release's `submit reports` counts them with the unit tests. With a device attached:
+`gradle connectedDebugAndroidTest`.
 
 ## Releasing
 
