@@ -18,7 +18,7 @@ okhttp = "5.5.1"
 coroutines = "1.11.0"
 kotlinxSerialization = "1.13.0"
 # The tunnel core (qits-network-access-tunnel-golib), an .aar in the platform's Maven repository.
-qitsTunnel = "2026.1222.31043"
+qitsTunnel = "2026.1223.120044"
 junit = "5.14.5"
 # AndroidJUnitRunner for the instrumented tests; it brings JUnit 4.
 androidxTestRunner = "1.7.0"
