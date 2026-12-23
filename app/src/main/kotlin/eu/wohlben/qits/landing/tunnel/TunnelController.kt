@@ -74,7 +74,11 @@ class TunnelController(
 
     @Volatile
     private var wanted = false
+    @Volatile
     private var running: RunningTunnel? = null
+
+    /** When the running tunnel last shook hands, in Unix seconds (0: not yet); null while none runs. */
+    val lastHandshakeUnix: Long? get() = running?.takeIf { it.isRunning }?.lastHandshakeUnix
 
     override fun onStart(owner: LifecycleOwner) {
         wanted = true

@@ -21,8 +21,10 @@ import eu.wohlben.qits.landing.enroll.TunnelRefresher
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.StoredPaneChoices
 import eu.wohlben.qits.landing.releases.ReleaseClient
+import eu.wohlben.qits.landing.tunnel.EdgeWatch
 import eu.wohlben.qits.landing.tunnel.GomobileTunnelCore
 import eu.wohlben.qits.landing.tunnel.TunnelController
+import eu.wohlben.qits.landing.tunnel.TunnelCore
 import eu.wohlben.qits.landing.tunnel.TunnelHttp
 import eu.wohlben.qits.landing.update.ApkDownloader
 import eu.wohlben.qits.landing.update.ApkStore
@@ -38,8 +40,21 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.File
 
-/** The app's object graph, built once per process. */
-class QitsApp : Application() {
+/**
+ * The app's object graph, built once per process. The emulator tests build it once more over a fake
+ * estate or a silent edge: the `open` members are what they replace.
+ */
+open class QitsApp : Application() {
+    protected open val info: AppInfo get() = AppInfo.current
+
+    /** Where the enrollment and the session are kept: private to the app, in no backup. */
+    protected open val privateFiles: File get() = noBackupFilesDir
+
+    protected open fun tunnelCore(log: (String) -> Unit): TunnelCore = GomobileTunnelCore(log)
+
+    /** What the estate's client is built from. */
+    protected open fun baseClient(): OkHttpClient = OkHttpClient()
+
     /** The process-wide scope: lives as long as the process, its work runs off the main thread. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -86,6 +101,10 @@ class QitsApp : Application() {
     lateinit var http: OkHttpClient
         private set
 
+    /** Whether the edge still answers this phone. */
+    lateinit var edge: EdgeWatch
+        private set
+
     /** What the Work and Release requests panes show, read through the tunnel with the session's bearer. */
     lateinit var panes: Panes
         private set
@@ -101,14 +120,14 @@ class QitsApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val log: (String) -> Unit = { Log.i(TAG, it) }
-        val info = AppInfo.current
         val direct = ApkStore.directClient()
-        enrollment = EnrollmentStore(File(noBackupFilesDir, "enrollment.json"), AndroidKeystoreWrapper(), log)
-        tunnel = TunnelController(GomobileTunnelCore(log), enrollment, scope, log)
-        http = TunnelHttp.client(tunnel)
+        enrollment = EnrollmentStore(File(privateFiles, "enrollment.json"), AndroidKeystoreWrapper(), log)
+        tunnel = TunnelController(tunnelCore(log), enrollment, scope, log)
+        edge = EdgeWatch(tunnel)
+        http = TunnelHttp.client(tunnel, baseClient()).newBuilder().addInterceptor(edge).build()
         session = AuthSession(
             tokens = TokenClient(http, AndroidClient.tokenUrl(info.domain)),
-            store = SessionStore(File(noBackupFilesDir, "session.json"), AndroidKeystoreWrapper(SESSION_KEY_ALIAS), log),
+            store = SessionStore(File(privateFiles, "session.json"), AndroidKeystoreWrapper(SESSION_KEY_ALIAS), log),
             log = log,
         )
         authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
@@ -118,9 +137,13 @@ class QitsApp : Application() {
             redeem = RedeemClient(direct, RedeemClient.url(info.domain)),
             store = enrollment,
             scope = scope,
-            onEnrolled = tunnel::credentialsChanged,
+            onEnrolled = {
+                edge.reset()
+                tunnel.credentialsChanged()
+            },
             onUnenrolled = {
                 session.signOut()
+                edge.reset()
                 tunnel.credentialsChanged()
             },
             log = log,
@@ -154,6 +177,10 @@ class QitsApp : Application() {
         // The next session may be another person's: nothing read in this one stays.
         scope.launch {
             session.state.collect { if (it is SessionState.SignedOut) panes.clear() }
+        }
+        // Nor while the edge is silent: the phone may have been removed.
+        scope.launch {
+            edge.silent.collect { if (it) panes.clear() }
         }
         // Connections to a stopped tunnel's proxy are dead: drop them, the next start has a new port.
         scope.launch {

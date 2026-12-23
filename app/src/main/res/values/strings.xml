@@ -56,6 +56,13 @@
     <string name="error_refused">The platform refused this (HTTP %1$d).</string>
     <string name="error_refused_why">The platform refused this (HTTP %1$d): %2$s</string>
     <string name="error_failed">No answer from the platform: %1$s</string>
+    <string name="edge_silent_title">The platform does not answer this phone</string>
+    <string name="edge_silent_explain">The phone may be offline, or it was removed on the network-access page. What it read before is no longer shown.</string>
+    <string name="edge_silent_trying">Trying…</string>
+    <string name="edge_silent_enroll">Enroll again</string>
+    <string name="edge_silent_confirm_title">Give up this enrollment?</string>
+    <string name="edge_silent_confirm_text">You are signed out, and need a new device token to use the app again.</string>
+    <string name="edge_silent_confirm">Give up and enroll</string>
     <string name="project_picker">Project: %1$s</string>
     <string name="projects_none">There is no project you may see.</string>
     <string name="work_none">No work under “%1$s” in this project.</string>

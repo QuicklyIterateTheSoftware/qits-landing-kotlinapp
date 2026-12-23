@@ -6,9 +6,11 @@ import eu.wohlben.qits.landing.auth.BearerInterceptor
 import eu.wohlben.qits.landing.auth.SessionStore
 import eu.wohlben.qits.landing.auth.TokenClient
 import eu.wohlben.qits.landing.enroll.FakeKeyWrapper
+import eu.wohlben.qits.landing.enroll.Fixtures
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.PaneChoices
 import eu.wohlben.qits.landing.releases.ReleaseClient
+import eu.wohlben.qits.landing.tunnel.EdgeWatch
 import eu.wohlben.qits.landing.tunnel.FakeTunnelCore
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.tunnel.TunnelCredentials
@@ -53,6 +55,10 @@ class FakeEstate(directory: File) : AutoCloseable {
 
     @Volatile
     var approved = false
+
+    /** What network-access says of the phone's peer. */
+    @Volatile
+    var peerStatus = "ACTIVE"
     private val comments = CopyOnWriteArrayList(
         listOf(
             comment("c-1", "dev", null, "It answers 500 when the range holds no invoice."),
@@ -72,13 +78,16 @@ class FakeEstate(directory: File) : AutoCloseable {
 
     private val proxy = ConnectProxy(server.port)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val tunnel = TunnelController(FakeTunnelCore(proxy.port), { TunnelCredentials("{}", "k") }, scope)
+    val core = FakeTunnelCore(proxy.port)
+    val tunnel = TunnelController(core, { TunnelCredentials("{}", "k") }, scope)
 
     private val trust = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
-    private val http = TunnelHttp.client(
-        tunnel,
-        OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build(),
-    )
+
+    /** A client that trusts the estate's certificate: what the app builds its own from. */
+    fun trusting(): OkHttpClient = OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
+
+    val edge = EdgeWatch(tunnel)
+    private val http = TunnelHttp.client(tunnel, trusting()).newBuilder().addInterceptor(edge).build()
     private val store = SessionStore(File(directory, "fake-estate-session.json"), FakeKeyWrapper()).apply { save("refresh-1") }
     val session = AuthSession(TokenClient(http, "https://idp.qits.$DOMAIN/idp/token".toHttpUrl()), store).apply { restore() }
     private val authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
@@ -93,6 +102,19 @@ class FakeEstate(directory: File) : AutoCloseable {
         scope = scope,
         choice = choice,
     )
+
+    /** The phone was removed: the edge dropped its peer, so nothing gets through any more. */
+    fun dropPeer() {
+        core.handshakeUnix = { 0 }
+        proxy.silent = true
+        proxy.hangUp()
+    }
+
+    /** It is reachable again: the phone was only offline. */
+    fun comeBack() {
+        core.handshakeUnix = { System.currentTimeMillis() / 1000 }
+        proxy.silent = false
+    }
 
     /** How often `METHOD path` was called. */
     fun count(call: String): Int = calls.count { "${it.method} ${it.path}" == call }
@@ -123,6 +145,8 @@ class FakeEstate(directory: File) : AutoCloseable {
         }
         if (call.bearer != "Bearer access-1") return 401 to """{"message":"Not Authorized"}"""
         return when ("${call.host.substringBefore('.')} ${call.method} ${call.path}") {
+            "network-access GET $PEER" -> 200 to Fixtures.peer(peerStatus)
+            "network-access GET $PEER/tunnel" -> 200 to Fixtures.tunnel()
             "projects GET $PROJECTS" -> 200 to """{"entries":[{"project":{"id":"p-1","name":"Demo","slug":"demo"}},
                 {"project":{"id":"p-2","name":"Other","slug":"other"}}]}"""
             "projects GET $PROJECTS/p-1/work" -> 200 to WORK
@@ -180,7 +204,9 @@ class FakeEstate(directory: File) : AutoCloseable {
         /** The request without an approval gate. */
         const val UNGATED = "/release/api/repositories/r-1/release-requests/demo-rr-1-id"
 
-        private const val WORK = """{"entities":[
+        const val PEER = "/network-access/api/peers/${Fixtures.PEER_ID}"
+
+        const val WORK = """{"entities":[
             {"id":"e","qualifiedId":"demo-1","title":"Exports","archetype":"EPIC","status":"IMPLEMENTING","parent":null,"priority":0,"blocked":false,"unmetNeeds":0},
             {"id":"f","qualifiedId":"demo-2","title":"CSV export","archetype":"FEATURE","status":"READY_FOR_DEV","parent":"e","priority":0,"blocked":null,"unmetNeeds":0},
             {"id":"t","qualifiedId":"demo-4","title":"An empty range answers 500","archetype":"TICKET","status":"VERIFYING","parent":null,"priority":0,"blocked":false,"unmetNeeds":1},

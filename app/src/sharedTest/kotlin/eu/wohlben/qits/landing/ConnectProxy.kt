@@ -17,6 +17,10 @@ class ConnectProxy(private val target: Int) : AutoCloseable {
     private val sockets = CopyOnWriteArrayList<Socket>()
     val port: Int get() = server.localPort
 
+    /** The edge does not answer: a CONNECT ends as in the core whose dial ran out of time. */
+    @Volatile
+    var silent = false
+
     init {
         thread(isDaemon = true, name = "connect-proxy") {
             quietly { while (true) server.accept().let { client -> thread(isDaemon = true) { serve(client) } } }
@@ -29,6 +33,10 @@ class ConnectProxy(private val target: Int) : AutoCloseable {
             val head = readHead(client.getInputStream())
             if (!head.startsWith("CONNECT ")) {
                 client.getOutputStream().write("HTTP/1.1 405 Only CONNECT\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                return@use
+            }
+            if (silent) {
+                client.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n".toByteArray())
                 return@use
             }
             Socket(LOOPBACK, target).use { service ->
@@ -55,9 +63,12 @@ class ConnectProxy(private val target: Int) : AutoCloseable {
         return head.toString()
     }
 
+    /** Ends the open connections, as a tunnel that goes down does. */
+    fun hangUp() = sockets.forEach { quietly { it.close() } }
+
     override fun close() {
         server.close()
-        sockets.forEach { quietly { it.close() } }
+        hangUp()
     }
 
     private inline fun quietly(block: () -> Unit) {

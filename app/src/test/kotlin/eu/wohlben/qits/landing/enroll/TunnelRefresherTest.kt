@@ -223,4 +223,24 @@ class TunnelRefresherTest {
         assertEquals(1, unenrolled)
         scope.cancel()
     }
+
+    @Test
+    fun `an enrollment the person gives up is dropped with its session`() {
+        var unenrolled = 0
+        val enroller = Enroller(
+            keys = Fixtures.KEYS,
+            redeem = RedeemClient(ApkStore.directClient(OkHttpClient()), server.url("/onboarding/redeem")),
+            store = store,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            onEnrolled = {},
+            onUnenrolled = { unenrolled++ },
+        )
+        enroller.restore()
+
+        enroller.forget()
+
+        assertEquals(EnrollState.NotEnrolled, enroller.state.value)
+        assertFalse(store.isEnrolled)
+        assertEquals(1, unenrolled)
+    }
 }

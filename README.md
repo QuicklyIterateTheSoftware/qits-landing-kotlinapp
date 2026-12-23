@@ -116,6 +116,15 @@ bearer and through the tunnel:
    order and whitespace do not matter). A different one is stored and the tunnel restarts on it
    (`credentialsChanged`); the same one changes nothing. Its own 404 is a gone peer too.
 
+**An edge that is silent** (`EdgeWatch`, qits-5026). The edge drops a revoked peer from its
+configuration, so on a real phone neither the REVOKED above nor the idp's `invalid_grant` gets
+through: both come through the tunnel. When a call fails in front, over a running tunnel whose last
+handshake is missing or older than three minutes, the app forgets what the panes read and says "The
+platform does not answer this phone", with Try again and Enroll again (which gives the enrollment
+up). It cannot tell a removed phone from one without a network, so it never drops the enrollment or
+the session by itself. The next answered call brings the panes back. Removed while it is in front, a
+phone notices at its next call after the three minutes, at the latest with the 15-minute refresh.
+
 A revoked or gone peer drops the enrollment and the session, takes the tunnel down, and the enroll
 card says "This phone's peer was revoked; enroll again." Anything else (a refusal, a 5xx, no
 tunnel, an answer for another peer or one that is no tunnel) keeps the current config, and the
@@ -141,6 +150,19 @@ a session forgets everything read. Both panes are about one project, picked by n
   that fold, to someone `approval-eligibility` names, and asks once more before it sends the fold's
   `mergedSha`. A request that moved to another fold in the meantime is refused by qits-release (409);
   the app then reads the new one and approves nothing by itself. Declining stays in the web app.
+
+## Checks on a device
+
+`AppOnDeviceTest` runs in every release, on the emulator. It builds the app's own graph (`QitsApp`) and
+UI (`QitsUi`), and leaves the app with the Home key. It replaced the checks a person had to do by hand
+(qits-4206).
+
+| Check | What the test proves | What it does not |
+|---|---|---|
+| Background | The real tunnel core sends no packet for 16 s after the app is left, and its proxy port is closed; unstopped it would repeat its handshake every 5 s. No call is made either. | Three whole minutes: nothing is left running that could start later, which `TunnelRefresherTest` holds for the 15-minute refresh. An edge that answers: this one is a silent UDP port. |
+| Refresh | Within 5 s of the return the visible pane shows what changed meanwhile, over a fake estate. | The time a real handshake and a mobile network take. |
+| Removed phone | Told REVOKED, or cut off by the edge: nothing read before is on the screen, and enrolling again leaves no file behind. The real core over an edge that never answers leads to the same screen. | That the real edge drops a revoked peer: qits-network-access-goservice configures ACTIVE peers only. |
+| Update | The files and Keystore keys as release 2026.1220.204535 leaves them are read: enrolled, signed in, the key taken by the real core. | Android replacing the package: the release key is not in the build. The owner saw an update work on a phone on 2026-12-23. |
 
 ## Pacts
 

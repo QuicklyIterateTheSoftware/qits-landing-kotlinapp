@@ -28,72 +28,76 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val app = application as QitsApp
-        setContent {
-            QitsTheme {
-                val tunnel by app.tunnel.state.collectAsState()
-                // Bumps every time the app comes to the front: the visible pane refreshes on it.
-                val foregrounds by app.tunnel.foregrounds.collectAsState()
-                val update by app.selfUpdate.state.collectAsState()
-                val enroll by app.enroller.state.collectAsState()
-                val session by app.session.state.collectAsState()
-                val signIn by app.signIn.state.collectAsState()
-                // Back from the "install unknown apps" setting: try the accepted update again.
-                val allowInstalls = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-                    app.selfUpdate.accept()
-                }
-                LaunchedEffect(foregrounds) {
-                    if (foregrounds > 0) app.selfUpdate.check()
-                }
-                // The first time an accepted update needs the permission, open the setting at once.
-                LaunchedEffect(update) {
-                    if (update is UpdateState.NeedsPermission) allowInstalls.launch(app.installer.permissionIntent())
-                }
-                // The sign-in's WebView takes the whole screen while an attempt is in flight.
-                val request = when (val signing = signIn) {
-                    is SignInState.InProgress -> signing.request
-                    is SignInState.Exchanging -> signing.request
-                    else -> null
-                }
-                if (request != null) {
-                    SignInScreen(
-                        authorizeUrl = request.url.toString(),
-                        proxyPort = (tunnel as? TunnelController.State.Up)?.proxyPort,
-                        exchanging = signIn is SignInState.Exchanging,
-                        onNavigation = app.signIn::onNavigation,
-                        onCancel = app.signIn::cancel,
-                    )
-                    return@QitsTheme
-                }
-                val home = @Composable {
-                    HomeScreen(
-                        info = AppInfo.current,
-                        tunnel = tunnel,
-                        foregrounds = foregrounds,
-                        update = update,
-                        enroll = enroll,
-                        defaultDeviceName = DeviceName.defaultFor(Build.MODEL),
-                        onEnroll = app.enroller::enroll,
-                        session = session,
-                        signIn = signIn,
-                        onSignIn = { (enroll as? EnrollState.Enrolled)?.let { app.signIn.begin(it.peerId) } },
-                        onSignOut = { app.scope.launch(Dispatchers.IO) { app.session.signOut() } },
-                        onAcceptUpdate = app.selfUpdate::accept,
-                        onDismissUpdate = app.selfUpdate::dismiss,
-                        onAllowInstalls = { allowInstalls.launch(app.installer.permissionIntent()) },
-                    )
-                }
-                if (enroll is EnrollState.Enrolled && session == SessionState.SignedIn) {
-                    PanesScreen(
-                        panes = app.panes,
-                        foregrounds = foregrounds,
-                        updateWaiting = update !is UpdateState.Idle && update !is UpdateState.Checking && update !is UpdateState.UpToDate,
-                        phone = home,
-                    )
-                } else {
-                    home()
-                }
-            }
-        }
+        setContent { QitsTheme { QitsUi(application as QitsApp) } }
+    }
+}
+
+/** The whole app, drawn from [app]'s graph. */
+@Composable
+fun QitsUi(app: QitsApp) {
+    val tunnel by app.tunnel.state.collectAsState()
+    // Bumps every time the app comes to the front: the visible pane refreshes on it.
+    val foregrounds by app.tunnel.foregrounds.collectAsState()
+    val silent by app.edge.silent.collectAsState()
+    val update by app.selfUpdate.state.collectAsState()
+    val enroll by app.enroller.state.collectAsState()
+    val session by app.session.state.collectAsState()
+    val signIn by app.signIn.state.collectAsState()
+    // Back from the "install unknown apps" setting: try the accepted update again.
+    val allowInstalls = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        app.selfUpdate.accept()
+    }
+    LaunchedEffect(foregrounds) {
+        if (foregrounds > 0) app.selfUpdate.check()
+    }
+    // The first time an accepted update needs the permission, open the setting at once.
+    LaunchedEffect(update) {
+        if (update is UpdateState.NeedsPermission) allowInstalls.launch(app.installer.permissionIntent())
+    }
+    // The sign-in's WebView takes the whole screen while an attempt is in flight.
+    val request = when (val signing = signIn) {
+        is SignInState.InProgress -> signing.request
+        is SignInState.Exchanging -> signing.request
+        else -> null
+    }
+    if (request != null) {
+        SignInScreen(
+            authorizeUrl = request.url.toString(),
+            proxyPort = (tunnel as? TunnelController.State.Up)?.proxyPort,
+            exchanging = signIn is SignInState.Exchanging,
+            onNavigation = app.signIn::onNavigation,
+            onCancel = app.signIn::cancel,
+        )
+        return
+    }
+    val home = @Composable {
+        HomeScreen(
+            info = AppInfo.current,
+            tunnel = tunnel,
+            foregrounds = foregrounds,
+            update = update,
+            enroll = enroll,
+            defaultDeviceName = DeviceName.defaultFor(Build.MODEL),
+            onEnroll = app.enroller::enroll,
+            session = session,
+            signIn = signIn,
+            onSignIn = { (enroll as? EnrollState.Enrolled)?.let { app.signIn.begin(it.peerId) } },
+            onSignOut = { app.scope.launch(Dispatchers.IO) { app.session.signOut() } },
+            onAcceptUpdate = app.selfUpdate::accept,
+            onDismissUpdate = app.selfUpdate::dismiss,
+            onAllowInstalls = { allowInstalls.launch(app.installer.permissionIntent()) },
+        )
+    }
+    if (enroll is EnrollState.Enrolled && session == SessionState.SignedIn) {
+        PanesScreen(
+            panes = app.panes,
+            foregrounds = foregrounds,
+            updateWaiting = update !is UpdateState.Idle && update !is UpdateState.Checking && update !is UpdateState.UpToDate,
+            silent = silent,
+            onEnrollAgain = { app.scope.launch(Dispatchers.IO) { app.enroller.forget() } },
+            phone = home,
+        )
+    } else {
+        home()
     }
 }

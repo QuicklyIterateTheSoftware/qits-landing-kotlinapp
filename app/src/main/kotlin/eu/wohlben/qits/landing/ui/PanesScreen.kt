@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -45,12 +46,23 @@ enum class PaneTab(val label: Int, val icon: Int) {
  * The signed-in app: Work, Release requests (the open ones) and Phone ([phone], the home
  * pane with the tunnel, sign-out and the update). What is visible is read when it opens and again on
  * every change of [foregrounds], so coming back to the app refreshes it. Back leaves a detail first.
+ * [silent]: the edge does not answer this phone, so the panes give way to [EdgeSilentScreen].
  */
 @Composable
-fun PanesScreen(panes: Panes, foregrounds: Long, updateWaiting: Boolean, phone: @Composable () -> Unit) {
+fun PanesScreen(
+    panes: Panes,
+    foregrounds: Long,
+    updateWaiting: Boolean,
+    silent: Boolean = false,
+    onEnrollAgain: () -> Unit = {},
+    phone: @Composable () -> Unit,
+) {
     var tab by rememberSaveable { mutableStateOf(PaneTab.WORK) }
     var openItem by rememberSaveable { mutableStateOf<String?>(null) }
     var openRequest by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Keeps a comment that is being written while its item is not shown.
+    val drafts = rememberSaveableStateHolder()
 
     val projects by panes.projects.collectAsState()
     val slug by panes.slug.collectAsState()
@@ -89,6 +101,10 @@ fun PanesScreen(panes: Panes, foregrounds: Long, updateWaiting: Boolean, phone: 
                 phone()
                 return@Box
             }
+            if (silent) {
+                EdgeSilentScreen(reading = projects.loading, onRetry = panes::loadProjects, onEnrollAgain = onEnrollAgain)
+                return@Box
+            }
             if (project == null) {
                 LoadedPane(projects, onRetry = panes::loadProjects) { EmptyNote(stringResource(R.string.projects_none)) }
                 return@Box
@@ -111,7 +127,7 @@ fun PanesScreen(panes: Panes, foregrounds: Long, updateWaiting: Boolean, phone: 
                     BackHandler { openItem = null }
                     LaunchedEffect(item) { panes.openItem(item) }
                     RefreshOnReturn(foregrounds) { panes.refreshItem() }
-                    WorkItemScreen(panes, item, onBack = { openItem = null })
+                    drafts.SaveableStateProvider(item) { WorkItemScreen(panes, item, onBack = { openItem = null }) }
                 }
                 tab == PaneTab.WORK -> {
                     LaunchedEffect(project.id, foregrounds) { panes.loadBoard(project.id) }

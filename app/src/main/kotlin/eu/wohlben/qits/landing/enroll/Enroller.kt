@@ -93,6 +93,13 @@ class Enroller(
         _state.value = EnrollState.Failed(EnrollFailure.PeerRevoked)
     }
 
+    /** The person gives this enrollment up, to enroll the phone again. */
+    fun forget() {
+        store.clear()
+        onUnenrolled()
+        _state.value = EnrollState.NotEnrolled
+    }
+
     /** Starts an enrollment on [scope]; the pane follows [state]. */
     fun enroll(input: String, name: String) {
         if (_state.value == EnrollState.Enrolling) return
