@@ -48,7 +48,7 @@
     <string name="update_allow">Allow</string>
     <string name="update_dismiss">Later</string>
     <string name="tab_work">Work</string>
-    <string name="tab_releases">Approvals</string>
+    <string name="tab_releases">Release requests</string>
     <string name="tab_phone">Phone</string>
     <string name="back">Back</string>
     <string name="cancel">Cancel</string>
@@ -58,7 +58,11 @@
     <string name="error_failed">No answer from the platform: %1$s</string>
     <string name="project_picker">Project: %1$s</string>
     <string name="projects_none">There is no project you may see.</string>
-    <string name="work_none">Nothing is in progress in this project.</string>
+    <string name="work_none">No work under “%1$s” in this project.</string>
+    <string name="filter_in_progress">In progress</string>
+    <string name="filter_ready">Ready</string>
+    <string name="filter_reported">Reported</string>
+    <string name="filter_all">All open</string>
     <string name="work_blocked">Blocked</string>
     <string name="work_waits">Waits for %1$d</string>
     <string name="work_assignee">Assigned to %1$s</string>
@@ -73,7 +77,8 @@
     <string name="comment_add">Add a comment</string>
     <string name="comment_send">Comment</string>
     <string name="comment_sending">Sending…</string>
-    <string name="releases_none">No release request is waiting for approval in this project.</string>
+    <string name="releases_none">No release request is open in this project.</string>
+    <string name="release_awaits">Waits for approval</string>
     <string name="release_main_only">Only main and its dependency updates</string>
     <string name="release_carries">Carries: %1$s</string>
     <string name="release_fold">fold %1$s</string>

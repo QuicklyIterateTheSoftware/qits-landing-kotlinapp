@@ -42,7 +42,7 @@ enum class PaneTab(val label: Int, val icon: Int) {
 }
 
 /**
- * The signed-in app: Work, Releases (the requests awaiting approval) and Phone ([phone], the home
+ * The signed-in app: Work, Release requests (the open ones) and Phone ([phone], the home
  * pane with the tunnel, sign-out and the update). What is visible is read when it opens and again on
  * every change of [foregrounds], so coming back to the app refreshes it. Back leaves a detail first.
  */

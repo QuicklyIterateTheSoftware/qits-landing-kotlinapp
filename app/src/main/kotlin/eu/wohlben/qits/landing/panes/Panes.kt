@@ -6,11 +6,11 @@ import eu.wohlben.qits.landing.releases.ReleaseChanges
 import eu.wohlben.qits.landing.releases.ReleaseClient
 import eu.wohlben.qits.landing.releases.ReleaseRequest
 import eu.wohlben.qits.landing.work.Project
-import eu.wohlben.qits.landing.work.WorkBoard
 import eu.wohlben.qits.landing.work.WorkClient
 import eu.wohlben.qits.landing.work.WorkComment
 import eu.wohlben.qits.landing.work.WorkItem
-import eu.wohlben.qits.landing.work.WorkRow
+import eu.wohlben.qits.landing.work.WorkEntry
+import eu.wohlben.qits.landing.work.WorkFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -19,9 +19,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** Remembers the project the person looked at last, across starts. */
-interface ProjectChoice {
+/** Remembers what the person chose last, across starts: the project, and the work list's filter. */
+interface PaneChoices {
     var slug: String?
+    var workFilter: WorkFilter
 }
 
 /** A work item with its thread. */
@@ -59,24 +60,26 @@ sealed interface WriteState {
 }
 
 /**
- * What the two panes of the first slice show (epic qits-4256): the project picker, the work in
- * progress and one item with its thread; the release requests awaiting approval and one of them.
+ * What the two panes of the first slice show (epic qits-4256): the project picker, the open
+ * work and one item with its thread; the open release requests and one of them.
  * The screens only draw it. The visible pane refreshes on every start (`TunnelController.foregrounds`).
  */
 class Panes(
     private val work: WorkClient,
     private val releases: ReleaseClient,
     private val scope: CoroutineScope,
-    private val choice: ProjectChoice,
+    private val choice: PaneChoices,
 ) {
     private val projectLoader = Loader<Unit, List<Project>>(scope) { work.projects() }
-    private val boardLoader = Loader<String, List<WorkRow>>(scope) { id -> work.active(id).map { WorkBoard.rows(it) } }
+    private val boardLoader = Loader<String, List<WorkEntry>>(scope) { work.active(it) }
     private val itemLoader = Loader<String, WorkDetail>(scope, ::readItem)
-    private val requestsLoader = Loader<String, List<ReleaseRequest>>(scope) { releases.awaitingApproval(it) }
+    private val requestsLoader = Loader<String, List<ReleaseRequest>>(scope) { releases.open(it) }
     private val requestLoader = Loader<RequestKey, RequestDetail>(scope, ::readRequest)
 
     val projects: StateFlow<Loaded<List<Project>>> = projectLoader.state
-    val board: StateFlow<Loaded<List<WorkRow>>> = boardLoader.state
+
+    /** The project's open work, unfiltered: the screen draws the [workFilter]'s part of it. */
+    val board: StateFlow<Loaded<List<WorkEntry>>> = boardLoader.state
     val item: StateFlow<Loaded<WorkDetail>> = itemLoader.state
     val requests: StateFlow<Loaded<List<ReleaseRequest>>> = requestsLoader.state
     val request: StateFlow<Loaded<RequestDetail>> = requestLoader.state
@@ -85,6 +88,9 @@ class Panes(
 
     /** The chosen project's slug; the first project's while none was chosen or it is gone. */
     val slug: StateFlow<String?> = _slug.asStateFlow()
+
+    private val _workFilter = MutableStateFlow(choice.workFilter)
+    val workFilter: StateFlow<WorkFilter> = _workFilter.asStateFlow()
 
     private val _commenting = MutableStateFlow<WriteState>(WriteState.Idle)
     val commenting: StateFlow<WriteState> = _commenting.asStateFlow()
@@ -97,6 +103,12 @@ class Panes(
     fun choose(project: Project) {
         choice.slug = project.slug
         _slug.value = project.slug
+    }
+
+    /** Filters the work list; nothing is read again for it. */
+    fun filterWork(filter: WorkFilter) {
+        choice.workFilter = filter
+        _workFilter.value = filter
     }
 
     /** The project the panes are about, among [listed]. */

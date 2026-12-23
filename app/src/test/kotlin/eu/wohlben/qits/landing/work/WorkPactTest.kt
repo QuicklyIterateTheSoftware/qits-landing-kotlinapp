@@ -111,8 +111,8 @@ class WorkPactTest {
 
     @Test
     @PactTestFor(pactMethod = "listProjectWork")
-    fun `the board shows the work in progress`(server: MockServer) = runBlocking {
-        val rows = WorkBoard.rows(ok(client(server).active(PROJECT_ID)))
+    fun `the board shows the work that is ready`(server: MockServer) = runBlocking {
+        val rows = WorkBoard.rows(ok(client(server).active(PROJECT_ID)), WorkFilter.READY)
 
         assertEquals(listOf(EPIC), rows.map { it.entry.qualifiedId })
     }

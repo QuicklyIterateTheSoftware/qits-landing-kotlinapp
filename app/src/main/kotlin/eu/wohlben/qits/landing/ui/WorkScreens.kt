@@ -1,17 +1,21 @@
 package eu.wohlben.qits.landing.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -21,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -30,20 +35,49 @@ import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.WorkDetail
 import eu.wohlben.qits.landing.panes.WriteState
+import eu.wohlben.qits.landing.work.WorkBoard
 import eu.wohlben.qits.landing.work.WorkComment
+import eu.wohlben.qits.landing.work.WorkFilter
 import eu.wohlben.qits.landing.work.WorkRow
 
-/** The project's work in progress, nested epic › feature › task. */
+/** The project's open work of one filter, nested epic › feature › task. */
 @Composable
 fun WorkScreen(panes: Panes, picker: @Composable () -> Unit, onRetry: () -> Unit, onOpen: (String) -> Unit) {
     val board by panes.board.collectAsState()
+    val filter by panes.workFilter.collectAsState()
     Column(modifier = Modifier.fillMaxSize()) {
         picker()
-        LoadedPane(board, onRetry) { rows ->
-            if (rows.isEmpty()) EmptyNote(stringResource(R.string.work_none))
+        FilterChips(filter, onFilter = panes::filterWork)
+        LoadedPane(board, onRetry) { entries ->
+            val rows = remember(entries, filter) { WorkBoard.rows(entries, filter) }
+            if (rows.isEmpty()) EmptyNote(stringResource(R.string.work_none, stringResource(filter.label)))
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(rows, key = { it.entry.id }) { row -> WorkLine(row, onOpen) }
             }
+        }
+    }
+}
+
+private val WorkFilter.label: Int
+    get() = when (this) {
+        WorkFilter.IN_PROGRESS -> R.string.filter_in_progress
+        WorkFilter.READY -> R.string.filter_ready
+        WorkFilter.REPORTED -> R.string.filter_reported
+        WorkFilter.ALL -> R.string.filter_all
+    }
+
+@Composable
+private fun FilterChips(selected: WorkFilter, onFilter: (WorkFilter) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        WorkFilter.entries.forEach { filter ->
+            FilterChip(
+                selected = filter == selected,
+                onClick = { onFilter(filter) },
+                label = { Text(stringResource(filter.label)) },
+            )
         }
     }
 }

@@ -1,5 +1,6 @@
 package eu.wohlben.qits.landing
 
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import eu.wohlben.qits.landing.auth.SessionState
@@ -28,12 +31,14 @@ import eu.wohlben.qits.landing.enroll.EnrollmentStore
 import eu.wohlben.qits.landing.enroll.FakeKeyWrapper
 import eu.wohlben.qits.landing.enroll.Fixtures
 import eu.wohlben.qits.landing.enroll.RedeemClient
+import eu.wohlben.qits.landing.panes.StoredPaneChoices
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.ui.HomeScreen
 import eu.wohlben.qits.landing.ui.PanesScreen
 import eu.wohlben.qits.landing.ui.QitsTheme
 import eu.wohlben.qits.landing.update.ApkStore
 import eu.wohlben.qits.landing.update.UpdateState
+import eu.wohlben.qits.landing.work.WorkFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -167,7 +172,6 @@ class PanesOnDeviceTest {
     fun theWorkPaneShowsAnItemAndTakesAComment() {
         showPanes()
         awaitText("An empty range answers 500")
-        compose.onNodeWithText("CSV export").assertIsDisplayed()
         compose.onNodeWithText("Only reported").assertDoesNotExist()
 
         click("An empty range answers 500")
@@ -181,6 +185,54 @@ class PanesOnDeviceTest {
         compose.waitUntil(WAIT) { estate.panes.item.value.value?.comments?.size == 3 }
         scrollTo("Seen here too.")
         compose.onNodeWithText("Seen here too.").assertIsDisplayed()
+    }
+
+    @Test
+    fun theWorkPaneFiltersByStatusAndRemembersTheChoice() {
+        showPanes()
+        awaitText("An empty range answers 500")
+        compose.onNodeWithText("In progress").assertIsSelected()
+        compose.onNodeWithText("CSV export").assertDoesNotExist()
+
+        click("Ready")
+        awaitText("CSV export")
+        // Its epic is in progress: here only to place it.
+        compose.onNodeWithText("Exports").assertIsDisplayed()
+        compose.onNodeWithText("An empty range answers 500").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(WorkFilter.READY, estate.choice.workFilter) }
+
+        click("Reported")
+        awaitText("Only reported")
+        compose.onNodeWithText("All open").performScrollTo().performClick()
+        awaitText("An empty range answers 500")
+        compose.onNodeWithText("Only reported").assertIsDisplayed()
+    }
+
+    @Test
+    fun theChoicesAreStoredOnThePhone() {
+        val preferences = compose.activity.getSharedPreferences("panes-test", Context.MODE_PRIVATE)
+        try {
+            preferences.edit(commit = true) { clear() }
+            assertEquals(WorkFilter.IN_PROGRESS, StoredPaneChoices(preferences).workFilter)
+            StoredPaneChoices(preferences).workFilter = WorkFilter.ALL
+            StoredPaneChoices(preferences).slug = "other"
+
+            assertEquals(WorkFilter.ALL, StoredPaneChoices(preferences).workFilter)
+            assertEquals("other", StoredPaneChoices(preferences).slug)
+        } finally {
+            compose.activity.deleteSharedPreferences("panes-test")
+        }
+    }
+
+    @Test
+    fun aRequestWithoutAnApprovalGateOffersNoApprove() {
+        showPanes()
+        click("Release requests")
+        awaitText("demo-rr-1-repo")
+        click("demo-rr-1-repo")
+
+        awaitText("This request is not waiting for approval.")
+        compose.onNodeWithText("Approve").assertDoesNotExist()
     }
 
     @Test
@@ -199,10 +251,14 @@ class PanesOnDeviceTest {
     @Test
     fun aReleaseRequestIsApprovedAtTheFoldOnShow() {
         showPanes()
-        awaitText("Approvals")
-        click("Approvals")
+        click("Release requests")
         awaitText("demo-service")
-        compose.onNodeWithText("demo-rr-1").assertDoesNotExist()
+        awaitText("Waits for approval")
+        // The others are listed too, with what they do now; the ended one is not.
+        awaitText("build/build and test")
+        awaitText("PUSH: Rejected: a test failed")
+        compose.onNodeWithText("Rejected").assertIsDisplayed()
+        compose.onNodeWithText("demo-rr-0-repo").assertDoesNotExist()
         click("demo-service")
         awaitText("a person reviews every release")
         scrollTo("docs/ranges.md")

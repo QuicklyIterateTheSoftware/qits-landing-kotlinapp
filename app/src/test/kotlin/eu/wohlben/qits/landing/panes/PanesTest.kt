@@ -1,6 +1,7 @@
 package eu.wohlben.qits.landing.panes
 
 import eu.wohlben.qits.landing.FakeEstate
+import eu.wohlben.qits.landing.work.WorkFilter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +49,7 @@ class PanesTest {
     fun `the board is the project's active work, asked with the person's bearer`() {
         panes.loadBoard("p-1")
 
-        assertEquals(listOf("demo-1", "demo-2", "demo-4"), panes.board.value().map { it.entry.qualifiedId })
+        assertEquals(listOf("demo-1", "demo-2", "demo-4", "demo-5"), panes.board.value().map { it.qualifiedId })
         val call = estate.calls.single { it.host == "projects.qits.example.test" }
         assertEquals("active=true", call.query)
         assertEquals("Bearer access-1", call.bearer)
@@ -64,6 +65,17 @@ class PanesTest {
         panes.choose(listed[1])
         assertEquals("other", panes.selected(listed, panes.slug.value)?.slug)
         assertEquals("other", estate.choice.slug)
+    }
+
+    @Test
+    fun `the filter is remembered, and choosing one reads nothing`() {
+        assertEquals(WorkFilter.IN_PROGRESS, panes.workFilter.value)
+
+        panes.filterWork(WorkFilter.READY)
+
+        assertEquals(WorkFilter.READY, panes.workFilter.value)
+        assertEquals(WorkFilter.READY, estate.choice.workFilter)
+        assertEquals(0, estate.calls.size)
     }
 
     @Test
@@ -94,10 +106,22 @@ class PanesTest {
     }
 
     @Test
-    fun `only the requests that wait for a person are listed`() {
+    fun `every open request is listed, the ones that wait for an approval first`() {
         panes.loadRequests("p-1")
 
-        assertEquals(listOf("demo-rr-2"), panes.requests.value().map { it.qualifiedId })
+        val listed = panes.requests.value()
+        assertEquals(listOf("demo-rr-2", "demo-rr-1", "demo-rr-3"), listed.map { it.qualifiedId })
+        assertEquals(listOf("demo-rr-3"), listed.filter { it.hasFailed }.map { it.qualifiedId })
+        assertEquals("build/build and test", listed[1].now)
+    }
+
+    @Test
+    fun `a request without an approval gate offers no Approve`() {
+        panes.openRequest(RequestKey("p-1", "demo-rr-1"))
+
+        val detail = panes.request.value()
+        assertEquals(FakeEstate.FOLD, detail.request.mergedSha)
+        assertNull(detail.approvable)
     }
 
     @Test
@@ -156,7 +180,7 @@ class PanesTest {
 
         val after = panes.board.settled()
         assertEquals(PaneError.Refused(503, null), after.error)
-        assertEquals(3, after.value?.size)
+        assertEquals(4, after.value?.size)
     }
 
     @Test

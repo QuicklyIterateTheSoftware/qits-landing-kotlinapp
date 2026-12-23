@@ -586,7 +586,7 @@
             "kind": "event"
           }
         },
-        "testname": "eu.wohlben.qits.landing.work.WorkPactTest.the board shows the work in progress(MockServer)",
+        "testname": "eu.wohlben.qits.landing.work.WorkPactTest.the board shows the work that is ready(MockServer)",
         "text": [
 
         ]

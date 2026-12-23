@@ -19,7 +19,7 @@ import eu.wohlben.qits.landing.enroll.PeerTunnelClient
 import eu.wohlben.qits.landing.enroll.RedeemClient
 import eu.wohlben.qits.landing.enroll.TunnelRefresher
 import eu.wohlben.qits.landing.panes.Panes
-import eu.wohlben.qits.landing.panes.StoredProjectChoice
+import eu.wohlben.qits.landing.panes.StoredPaneChoices
 import eu.wohlben.qits.landing.releases.ReleaseClient
 import eu.wohlben.qits.landing.tunnel.GomobileTunnelCore
 import eu.wohlben.qits.landing.tunnel.TunnelController
@@ -86,7 +86,7 @@ class QitsApp : Application() {
     lateinit var http: OkHttpClient
         private set
 
-    /** What the Work and Approvals panes show, read through the tunnel with the session's bearer. */
+    /** What the Work and Release requests panes show, read through the tunnel with the session's bearer. */
     lateinit var panes: Panes
         private set
 
@@ -149,7 +149,7 @@ class QitsApp : Application() {
             work = WorkClient(EstateApi(authenticated, WorkClient.base(info.domain))),
             releases = ReleaseClient(EstateApi(authenticated, ReleaseClient.base(info.domain))),
             scope = scope,
-            choice = StoredProjectChoice(getSharedPreferences("panes", MODE_PRIVATE)),
+            choice = StoredPaneChoices(getSharedPreferences("panes", MODE_PRIVATE)),
         )
         // The next session may be another person's: nothing read in this one stays.
         scope.launch {

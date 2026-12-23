@@ -1,6 +1,5 @@
 package eu.wohlben.qits.landing.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +12,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,26 +32,41 @@ import eu.wohlben.qits.landing.panes.RequestKey
 import eu.wohlben.qits.landing.panes.WriteState
 import eu.wohlben.qits.landing.releases.ReleaseRequest
 
-/** The project's release requests that wait for a person. */
+/** The project's open release requests; those that wait for an approval come first and stand out. */
 @Composable
 fun ReleasesScreen(panes: Panes, picker: @Composable () -> Unit, onRetry: () -> Unit, onOpen: (String) -> Unit) {
     val requests by panes.requests.collectAsState()
     Column(modifier = Modifier.fillMaxSize()) {
         picker()
-        LoadedPane(requests, onRetry) { waiting ->
-            if (waiting.isEmpty()) EmptyNote(stringResource(R.string.releases_none))
+        LoadedPane(requests, onRetry) { open ->
+            if (open.isEmpty()) EmptyNote(stringResource(R.string.releases_none))
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(waiting, key = { it.id }) { request ->
-                    Column(modifier = Modifier.fillMaxWidth().clickable { onOpen(request.qualifiedId) }) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            Text(text = request.repoName, style = MaterialTheme.typography.titleSmall)
-                            Text(text = carried(request), style = MaterialTheme.typography.bodyMedium)
-                            Quiet(request.qualifiedId)
-                        }
-                        HorizontalDivider()
-                    }
-                }
+                items(open, key = { it.id }) { RequestLine(it, onOpen) }
             }
+        }
+    }
+}
+
+@Composable
+private fun RequestLine(request: ReleaseRequest, onOpen: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = { onOpen(request.qualifiedId) },
+        modifier = Modifier.fillMaxWidth(),
+        color = if (request.awaitsApproval) colors.secondaryContainer else colors.surface,
+    ) {
+        Column {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(text = request.repoName, style = MaterialTheme.typography.titleSmall)
+                Text(text = carried(request), style = MaterialTheme.typography.bodyMedium)
+                if (request.awaitsApproval) {
+                    Text(text = stringResource(R.string.release_awaits), style = MaterialTheme.typography.labelLarge)
+                }
+                if (request.hasFailed) ErrorText(words(request.state))
+                Quiet(listOfNotNull(request.qualifiedId, words(request.state).takeUnless { request.hasFailed }).joinToString(" · "))
+                (request.now ?: request.detail)?.let { Quiet(it) }
+            }
+            HorizontalDivider()
         }
     }
 }

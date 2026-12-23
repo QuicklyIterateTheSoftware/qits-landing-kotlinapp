@@ -31,6 +31,8 @@ data class ReleaseRequest(
     val state: String,
     val mergedSha: String? = null,
     val detail: String? = null,
+    /** What it does or waits for now, in one line; null once it ended. */
+    val now: String? = null,
     val sources: List<ReleaseSource> = emptyList(),
     val approvalRequired: Boolean = false,
     val approvalState: String? = null,
@@ -43,7 +45,16 @@ data class ReleaseRequest(
     val awaitsApproval: Boolean
         get() = approvalRequired && (state == "PENDING" || state == "FOLDED") &&
             approvalState != "APPROVED" && approvalState != "DECLINED"
+
+    /** Not ended: qits-release answers the last finalized requests beside the open ones. */
+    val isOpen: Boolean get() = state !in ENDED
+
+    /** It stopped, and somebody must do something about it. */
+    val hasFailed: Boolean get() = state in STOPPED
 }
+
+private val ENDED = setOf("FINALIZED", "WITHDRAWN", "OBSOLETE")
+private val STOPPED = setOf("REJECTED", "FAILED", "CONFLICTED")
 
 @Serializable
 data class ChangedFile(val path: String, val oldPath: String? = null, val changeType: String)
@@ -58,15 +69,18 @@ data class ReleaseChanges(
 )
 
 /**
- * qits-release's operations of the approvals pane, the ones qits-landing-app's `releases/requests`
+ * qits-release's operations of the Release requests pane, the ones qits-landing-app's `releases/requests`
  * makes: `listProjectReleaseRequests`, `getProjectReleaseRequest`, `listReleaseRequestChanges`,
  * `getReleaseRequestApprovalEligibility` and `approveReleaseRequest`.
  */
 class ReleaseClient(private val api: EstateApi) {
-    /** The project's requests that wait for a person, in the order the platform answers them. */
-    suspend fun awaitingApproval(projectId: String): ApiResult<List<ReleaseRequest>> =
+    /**
+     * The project's open requests: those that wait for a person's approval first, each part in the
+     * order the platform answers them (what runs, what is next, what waits).
+     */
+    suspend fun open(projectId: String): ApiResult<List<ReleaseRequest>> =
         api.get(api.url("release/api/projects", projectId, "release-requests"), RequestList.serializer())
-            .map { list -> list.requests.filter { it.awaitsApproval } }
+            .map { list -> list.requests.filter { it.isOpen }.sortedByDescending { it.awaitsApproval } }
 
     suspend fun request(projectId: String, qualifiedId: String): ApiResult<ReleaseRequest> =
         api.get(api.url("release/api/projects", projectId, "release-requests", qualifiedId), RequestAnswer.serializer())

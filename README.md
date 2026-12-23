@@ -2,8 +2,8 @@
 
 The qits Android app (epic qits-2397): Kotlin, Jetpack Compose with Material 3, one Gradle module
 `app`. Until the phone is enrolled it shows the enrollment form, then sign-in; once a person is
-signed in it has three tabs: **Work** (what is in progress, an item with its thread, and commenting),
-**Approvals** (the release requests that wait for a person, and approving one) and **Phone** (the
+signed in it has three tabs: **Work** (the open work by status, an item with its thread, and commenting),
+**Release requests** (the open ones, and approving one) and **Phone** (the
 version, the tunnel's state, the self-update and sign-out).
 
 ## The tunnel, bound to focus
@@ -131,10 +131,12 @@ what is shown and says why. Only the latest read of a pane counts (`panes/Loader
 a session forgets everything read. Both panes are about one project, picked by name and remembered.
 
 - **Work** (qits-4202) is `listProjectWork?active=true`, nested and ordered as qits-landing-app shows
-  it on a phone (`work/WorkBoard.kt`): READY_FOR_DEV to VERIFYING, with ancestors that are not in
-  progress as greyed context. An item shows its texts as written (Markdown is not rendered), its
+  it on a phone (`work/WorkBoard.kt`): a filter picks the statuses (qits-5024): In progress
+  (IMPLEMENTING to VERIFYING, the first start's choice), Ready, Reported (and refined) or All open;
+  the choice is remembered. Ancestors the filter does not admit are greyed context. An item shows its texts as written (Markdown is not rendered), its
   needs and its comments; a comment is the signed-in person's.
-- **Approvals** (qits-4203) lists the open requests whose approval is outstanding. One shows why it
+- **Release requests** (qits-4203, qits-5024) lists every open request with its state and what it does
+  or waits for (`now`), those that wait for an approval first and marked. One shows why it
   needs a person, what it carries and the files its fold changes. **Approve** is offered on exactly
   that fold, to someone `approval-eligibility` names, and asks once more before it sends the fold's
   `mergedSha`. A request that moved to another fold in the meantime is refused by qits-release (409);

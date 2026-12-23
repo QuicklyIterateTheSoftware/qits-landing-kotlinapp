@@ -326,13 +326,13 @@
             "kind": "event"
           }
         },
-        "testname": "eu.wohlben.qits.landing.releases.ReleasePactTest.a request that needs no approval is not listed(MockServer)",
+        "testname": "eu.wohlben.qits.landing.releases.ReleasePactTest.an open request is listed, with or without an approval gate(MockServer)",
         "text": [
 
         ]
       },
-      "description": "the requests awaiting approval: listProjectReleaseRequests",
-      "key": "d189486",
+      "description": "the open requests: listProjectReleaseRequests",
+      "key": "d455c6f1",
       "pending": false,
       "providerStates": [
         {

@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 
 /**
- * The approvals pane's calls on qits-release, written to `pacts/qits-landing-kotlinapp_qits-release-service.json`.
+ * The Release requests pane's calls on qits-release, written to `pacts/qits-landing-kotlinapp_qits-release-service.json`.
  * States and answers are the provider's golden masters. The Authorization header is left out, as in
  * every pact of the app; PanesTest holds that the bearer is sent.
  */
@@ -72,13 +72,14 @@ class ReleasePactTest {
             "a project with steps running, next and waiting",
             mapOf("projectId" to PROJECT_ID, "repoId" to REPO_ID, "requestId" to REQUEST_ID, "stepRunId" to "322"),
         )
-        .uponReceiving("the requests awaiting approval: listProjectReleaseRequests")
+        .uponReceiving("the open requests: listProjectReleaseRequests")
         .method("GET")
         .pathFromProviderState("/release/api/projects/\${projectId}/release-requests", "/release/api/projects/$PROJECT_ID/release-requests")
         .willRespondWith()
         .status(200)
         .matchHeader("Content-Type", "application/json.*", "application/json")
-        // `mergedSha` and `approvalState` are null on some of the requests, so they are not bound.
+        // `mergedSha` and `approvalState` are null on some of the requests, so they are not bound; `now` is null
+        // on an ended one.
         .body(
             request(PactDslJsonBody().minArrayLike("requests", 1), "FOLDED")
                 .booleanType("approvalRequired", false)
@@ -89,8 +90,11 @@ class ReleasePactTest {
 
     @Test
     @PactTestFor(pactMethod = "listProjectReleaseRequests")
-    fun `a request that needs no approval is not listed`(server: MockServer) = runBlocking {
-        assertEquals(emptyList<ReleaseRequest>(), ok(client(server).awaitingApproval(PROJECT_ID)))
+    fun `an open request is listed, with or without an approval gate`(server: MockServer) = runBlocking {
+        val listed = ok(client(server).open(PROJECT_ID))
+
+        assertEquals(listOf(REF), listed.map { it.qualifiedId })
+        assertEquals(false, listed.single().awaitsApproval)
     }
 
     @Pact(consumer = CONSUMER)

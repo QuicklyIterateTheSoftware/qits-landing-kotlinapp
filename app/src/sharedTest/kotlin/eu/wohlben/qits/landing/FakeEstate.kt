@@ -7,13 +7,14 @@ import eu.wohlben.qits.landing.auth.SessionStore
 import eu.wohlben.qits.landing.auth.TokenClient
 import eu.wohlben.qits.landing.enroll.FakeKeyWrapper
 import eu.wohlben.qits.landing.panes.Panes
-import eu.wohlben.qits.landing.panes.ProjectChoice
+import eu.wohlben.qits.landing.panes.PaneChoices
 import eu.wohlben.qits.landing.releases.ReleaseClient
 import eu.wohlben.qits.landing.tunnel.FakeTunnelCore
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.tunnel.TunnelCredentials
 import eu.wohlben.qits.landing.tunnel.TunnelHttp
 import eu.wohlben.qits.landing.work.WorkClient
+import eu.wohlben.qits.landing.work.WorkFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -82,8 +83,9 @@ class FakeEstate(directory: File) : AutoCloseable {
     val session = AuthSession(TokenClient(http, "https://idp.qits.$DOMAIN/idp/token".toHttpUrl()), store).apply { restore() }
     private val authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
 
-    val choice = object : ProjectChoice {
+    val choice = object : PaneChoices {
         override var slug: String? = null
+        override var workFilter = WorkFilter.IN_PROGRESS
     }
     val panes = Panes(
         work = WorkClient(EstateApi(authenticated, WorkClient.base(DOMAIN))),
@@ -133,9 +135,12 @@ class FakeEstate(directory: File) : AutoCloseable {
                 comments += added
                 200 to """{"comment":$added}"""
             }
-            "release GET $REQUESTS" -> 200 to """{"requests":[${request("demo-rr-1", "NOT_REQUIRED", required = false)}${
-                if (approved) "" else "," + waiting()
-            }]}"""
+            "release GET $REQUESTS" -> 200 to """{"requests":[${request("demo-rr-1", "NOT_REQUIRED", required = false, now = "build/build and test")},
+                ${request("demo-rr-3", "NOT_REQUIRED", required = false, state = "REJECTED", now = "PUSH: Rejected: a test failed")},
+                ${waiting()},${request("demo-rr-0", "APPROVED", required = true, state = "FINALIZED")}]}"""
+            "release GET $REQUESTS/demo-rr-1" -> 200 to """{"request":${request("demo-rr-1", "NOT_REQUIRED", required = false)}}"""
+            "release GET $UNGATED/changes" -> 200 to """{"mergedSha":"$fold","files":[],"truncated":false}"""
+            "release GET $UNGATED/approval-eligibility" -> 200 to """{"eligibility":{"eligibleRequirementIds":[]}}"""
             "release GET $REQUESTS/demo-rr-2" -> 200 to """{"request":${waiting()}}"""
             "release GET $REQUEST/changes" -> 200 to """{"mergedSha":"$fold","base":"b","files":[
                 {"path":"docs/ranges.md","changeType":"ADDED","oldPath":null},
@@ -154,8 +159,8 @@ class FakeEstate(directory: File) : AutoCloseable {
 
     private fun waiting() = request("demo-rr-2", if (approved) "APPROVED" else "WAITING", required = true)
 
-    private fun request(id: String, approval: String, required: Boolean) = """{"id":"$id-id","repoId":"r-1","repoName":"demo-service",
-        "qualifiedId":"$id","state":"FOLDED","mergedSha":"$fold","detail":null,"approvalRequired":$required,"approvalState":"$approval",
+    private fun request(id: String, approval: String, required: Boolean, state: String = "FOLDED", now: String? = null) = """{"id":"$id-id","repoId":"r-1","repoName":"${if (id == "demo-rr-2") "demo-service" else "$id-repo"}",
+        "qualifiedId":"$id","state":"$state","now":${now?.let { "\"$it\"" }},"mergedSha":"$fold","detail":null,"approvalRequired":$required,"approvalState":"$approval",
         "sources":[{"name":"main"},{"name":"ticket/demo-1"}],"approvalRequirements":${
         if (required) """[{"id":"manual-review","reason":"a person reviews every release","detail":[],"satisfied":$approved}]""" else "[]"
     }}"""
@@ -171,6 +176,9 @@ class FakeEstate(directory: File) : AutoCloseable {
         const val ITEM = "/projects/api/work/demo-4"
         const val REQUESTS = "/release/api/projects/p-1/release-requests"
         const val REQUEST = "/release/api/repositories/r-1/release-requests/demo-rr-2-id"
+
+        /** The request without an approval gate. */
+        const val UNGATED = "/release/api/repositories/r-1/release-requests/demo-rr-1-id"
 
         private const val WORK = """{"entities":[
             {"id":"e","qualifiedId":"demo-1","title":"Exports","archetype":"EPIC","status":"IMPLEMENTING","parent":null,"priority":0,"blocked":false,"unmetNeeds":0},
