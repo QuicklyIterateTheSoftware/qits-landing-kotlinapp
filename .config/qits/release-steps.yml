@@ -1,6 +1,7 @@
 # Steps this repository adds to the android-app archetype (qits-release-service docs/release-dsl.md,
 # "Steps"). `check kvm` proves the lease got a usable /dev/kvm from `requires: [kvm]`; the
-# archetype's `emulator tests` (app/src/androidTest, qits-4205) run after it.
+# archetype's `emulator tests` (app/src/androidTest, qits-4205) run after it. `self-update test`
+# (qits-5070) then lets the app replace itself on an emulator of its own.
 build:
   - name: check kvm
     before: build and test
@@ -9,3 +10,225 @@ build:
     script: |
       ls -l /dev/kvm
       test -r /dev/kvm && test -w /dev/kvm || { echo "/dev/kvm is not readable and writable by $(id)" >&2; exit 1; }
+
+  # qits-5070: the app updates itself from versionCode 1 to 2 with nobody touching the screen, so a
+  # dialog of the system keeps it at 1 and fails the step. Not a test of connectedDebugAndroidTest,
+  # because the update kills the test's own process. `emulator tests` stops its emulator, so this
+  # step starts its own, the same way (qits-release-service, archetypes/files/android-app.yml).
+  # One update per run: Android asks for a second one within 30 s.
+  - name: self-update test
+    after: emulator tests
+    memory: 6000
+    timeout: 1800
+    script: |
+      : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+      : "${ANDROID_HOME:?the image sets no ANDROID_HOME}"
+      system_image='system-images;android-37.0;google_apis;x86_64'
+      serial=emulator-5554
+      package=eu.wohlben.qits.landing
+      if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+        echo "/dev/kvm is missing or not read- and writable by $(id -un) (release.yml requires kvm, so the target should report it): $(ls -l /dev/kvm 2>&1)" >&2
+        exit 1
+      fi
+      # The AVD and the homes go on the volume, as in emulator tests: the disk
+      # images take gigabytes. A killed step's directory is removed a day later.
+      emu_parent=${QITS_RELEASE_ROOT:?this step was told no QITS_RELEASE_ROOT}/state/emulator
+      mkdir -p -- "$emu_parent"
+      find "$emu_parent" -mindepth 1 -maxdepth 1 -type d -name 'run.*' -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true
+      emu_root=$(mktemp -d "$emu_parent/run.XXXXXX")
+      emu_log=$emu_root/emulator.log
+      # Set before Gradle runs: the debug key lives in ANDROID_USER_HOME, and
+      # Android updates an app only to an APK with the same key.
+      export ANDROID_USER_HOME="$emu_root/home" ANDROID_EMULATOR_HOME="$emu_root/home" ANDROID_AVD_HOME="$emu_root/avd" ANDROID_SERIAL="$serial"
+      mkdir -p -- "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+      adb=$ANDROID_HOME/platform-tools/adb
+      emu_pid=
+      emulator_runs() {
+        [ -n "$emu_pid" ] && kill -0 "$emu_pid" 2>/dev/null
+      }
+      # A round trip through the guest: a killed emulator's process can stay
+      # visible to kill -0 for a while.
+      emulator_answers() {
+        [ "$(timeout 10 "$adb" shell echo alive 2>/dev/null | tr -d '\r')" = alive ]
+      }
+      stop_emulator() {
+        if emulator_runs; then
+          timeout 10 "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
+          for _ in $(seq 20); do
+            emulator_runs || break
+            sleep 1
+          done
+          if emulator_runs; then
+            echo "the emulator did not stop within 20 s: killing it"
+            kill -9 "$emu_pid" 2>/dev/null || true
+          else
+            echo "the emulator stopped"
+          fi
+        fi
+        emu_pid=
+        timeout 10 "$adb" kill-server >/dev/null 2>&1 || true
+      }
+      emulator_cleanup() {
+        stop_emulator
+        rm -rf -- "$emu_root"
+        # This trap replaces the prologue's, which removed the step's directory.
+        [ -n "${QITS_STEP_TMP:-}" ] && rm -rf -- "$QITS_STEP_TMP"
+        return 0
+      }
+      trap emulator_cleanup EXIT
+      trap 'exit 143' TERM INT
+      emulator_failed() {
+        echo "$1; the emulator's log ends:" >&2
+        tail -n 60 "$emu_log" >&2 || true
+        exit 1
+      }
+      # Ends the step with $1, or with the emulator's log when that is gone.
+      fail() {
+        emulator_answers || emulator_failed "the emulator died or does not answer ($1)"
+        echo "$1" >&2
+        exit 1
+      }
+      # device <what it does> <adb arguments>: fails the step when adb does.
+      device() {
+        what=$1
+        shift
+        timeout 120 "$adb" "$@" || fail "could not $what"
+      }
+      # The versionCode in the package's own entry under "Packages:"; dumpsys can
+      # print others, such as a hidden system package's.
+      installed_version() {
+        timeout 10 "$adb" shell dumpsys package "$package" 2>/dev/null | tr -d '\r' | awk -v entry="Package [$package] (" '
+          /^[^ ]/ { packages = ($0 == "Packages:"); mine = 0 }
+          /^  Package \[/ { mine = packages && index($0, entry) }
+          mine && !found && match($0, /versionCode=[0-9]+/) { print substr($0, RSTART + 12, RLENGTH - 12); found = 1 }'
+      }
+      activities() {
+        timeout 20 "$adb" shell dumpsys activity activities 2>/dev/null | tr -d '\r'
+      }
+      # Kotlin compiles in Gradle's process and no daemon stays: nothing of
+      # Gradle is left beside the emulator.
+      run_gradle() {
+        version_code=$1
+        shift
+        JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+          -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName=qa -Pqits.versionCode="$version_code" \
+          -Pkotlin.compiler.execution.strategy=in-process "$@"
+      }
+      run_gradle 1 assembleDebug assembleDebugAndroidTest
+      cp app/build/outputs/apk/debug/app-debug.apk "$emu_root/version-1.apk"
+      cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$emu_root/test.apk"
+      run_gradle 2 assembleDebug
+      cp app/build/outputs/apk/debug/app-debug.apk "$emu_root/version-2.apk"
+
+      echo no | JAVA_HOME=/opt/jdk-21 "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+        --name qits --package "$system_image" --force
+      "$ANDROID_HOME/emulator/emulator" -avd qits -port 5554 -memory 2048 -lowram \
+        -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on \
+        > "$emu_log" 2>&1 &
+      emu_pid=$!
+      # Boot within 300 s, or fail with the log's tail.
+      started=$(date +%s)
+      deadline=$((started + 300))
+      until timeout 5 "$adb" wait-for-device; do
+        emulator_runs || emulator_failed "the emulator exited before adb saw it"
+        [ "$(date +%s)" -lt "$deadline" ] || emulator_failed "adb saw no device within 300 s"
+      done
+      until [ "$(timeout 10 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+        emulator_runs || emulator_failed "the emulator exited before it booted"
+        [ "$(date +%s)" -lt "$deadline" ] || emulator_failed "the emulator did not boot within 300 s"
+        sleep 5
+      done
+      echo "the emulator booted in $(($(date +%s) - started)) s"
+
+      # A screen that goes dark would stop the activities looked at below.
+      device "keep the screen on" shell svc power stayon true
+      device "install version 1" install "$emu_root/version-1.apk"
+      device "install the test APK" install -t "$emu_root/test.apk"
+      # What a person allows once in the settings: "install unknown apps".
+      device "allow the app to install apps" shell appops set "$package" REQUEST_INSTALL_PACKAGES allow
+      version=$(installed_version)
+      [ "$version" = 1 ] || fail "the installed versionCode is '$version', not 1"
+      # run-as writes as the app (a debug build), so the app can read the file.
+      device "push version 2" push "$emu_root/version-2.apk" /data/local/tmp/version-2.apk
+      device "copy version 2 into the app's cache" shell run-as "$package" cp /data/local/tmp/version-2.apk cache/version-2.apk
+
+      # The test hands version 2 to the app's own installer. In the background, so
+      # a dialog is still open when the failure below looks for it: the test waits
+      # 150 s, longer than the 120 s here. Its exit code says nothing, for the
+      # update kills it.
+      output=$emu_root/instrumentation.txt
+      timeout 180 "$adb" shell am instrument -w \
+        -e selfUpdateApk "/data/data/$package/cache/version-2.apk" \
+        -e class "$package.SelfUpdateOnDeviceTest" \
+        "$package.test/androidx.test.runner.AndroidJUnitRunner" > "$output" 2>&1 &
+      test_pid=$!
+      started=$(date +%s)
+      deadline=$((started + 120))
+      failure=
+      until version=$(installed_version) && [ "$version" = 2 ]; do
+        emulator_runs || emulator_failed "the emulator died before the app was updated"
+        if grep -q 'FAILURES!!!' "$output"; then
+          failure="the test failed before the app was updated: see the instrumentation's output"
+          break
+        fi
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+          failure="the app did not update itself within 120 s (versionCode '$version', not 2): the system most likely asked for a confirmation, which nobody gives here (qits-5070)"
+          break
+        fi
+        sleep 2
+      done
+      if [ -n "$failure" ]; then
+        # Read while a dialog would still be open, before the test's end.
+        activities | grep -E 'ResumedActivity|topActivity=|\* Hist' > "$emu_root/activities" || true
+        timeout 20 "$adb" logcat -d 2>/dev/null | tr -d '\r' |
+          grep -iE 'PackageInstall|PackageManager|InstallStaging|InstallResult|verifi|ActivityTaskManager|AndroidRuntime| qits *:' |
+          tail -n 150 > "$emu_root/logcat" || true
+      else
+        echo "the app updated itself to versionCode 2 in $(($(date +%s) - started)) s, with no dialog"
+      fi
+      # Android stops the app once more when the instrumentation ends, so the app
+      # is opened only after that.
+      wait "$test_pid" || true
+      echo "the instrumentation's output:"
+      cat "$output"
+      if [ -n "$failure" ]; then
+        echo "the activities, resumed and top:"
+        cat "$emu_root/activities"
+        echo "logcat about the installer:"
+        cat "$emu_root/logcat"
+        fail "$failure"
+      fi
+
+      # Version 2 must also start. Asked again for 60 s: Android refuses a start
+      # while it still finishes the update.
+      app_is_open() {
+        pid=$(timeout 10 "$adb" shell pidof "$package" 2>/dev/null | tr -d '\r') || return 1
+        [ -n "$pid" ] && activities | grep 'ResumedActivity' | grep -qF "$package/.MainActivity"
+      }
+      crashes() {
+        timeout 20 "$adb" logcat -b crash -d > "$emu_root/crash" || fail "could not read the crash log"
+        if grep -qF "$package" "$emu_root/crash"; then
+          cat "$emu_root/crash"
+          fail "version 2 crashed"
+        fi
+      }
+      deadline=$(($(date +%s) + 60))
+      until timeout 30 "$adb" shell am start -W -n "$package/.MainActivity" && app_is_open; do
+        emulator_runs || emulator_failed "the emulator died before version 2 was open"
+        crashes
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+          activities | grep -E 'ResumedActivity|topActivity=|\* Hist' || true
+          fail "version 2 did not open within 60 s after the update"
+        fi
+        sleep 2
+      done
+      # A crash just after the start counts too.
+      first_pid=$pid
+      sleep 5
+      crashes
+      if ! app_is_open || [ "$pid" != "$first_pid" ]; then
+        fail "version 2 opened, but did not stay open for 5 s"
+      fi
+      version=$(installed_version)
+      [ "$version" = 2 ] || fail "the installed versionCode is '$version' after the start, not 2"
+      echo "version 2 is open and did not crash"
