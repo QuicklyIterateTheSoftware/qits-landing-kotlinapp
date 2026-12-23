@@ -213,6 +213,13 @@ build:
           fail "version 2 crashed"
         fi
       }
+      # For information only: whether Android brought the app back by itself.
+      sleep 5
+      if app_is_open; then
+        echo "5 s after the instrumentation ended, version 2 is open by itself"
+      else
+        echo "5 s after the instrumentation ended, version 2 is not open by itself"
+      fi
       deadline=$(($(date +%s) + 60))
       until timeout 30 "$adb" shell am start -W -n "$package/.MainActivity" && app_is_open; do
         emulator_runs || emulator_failed "the emulator died before version 2 was open"

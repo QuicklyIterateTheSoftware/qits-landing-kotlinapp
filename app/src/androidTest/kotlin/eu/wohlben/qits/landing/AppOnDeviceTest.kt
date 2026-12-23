@@ -3,6 +3,7 @@ package eu.wohlben.qits.landing
 import android.app.ActivityManager
 import android.app.Instrumentation
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
@@ -11,9 +12,12 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.core.content.edit
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.test.platform.app.InstrumentationRegistry
 import eu.wohlben.qits.landing.auth.SessionState
@@ -22,6 +26,8 @@ import eu.wohlben.qits.landing.enroll.Fixtures
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.tunnel.TunnelCore
 import eu.wohlben.qits.landing.ui.QitsTheme
+import eu.wohlben.qits.landing.update.StoredKnownVersion
+import eu.wohlben.qits.landing.update.UpdatedNotice
 import kotlinx.coroutines.cancel
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -64,11 +70,16 @@ class AppOnDeviceTest {
     fun tearDown() = closing.asReversed().forEach { it() }
 
     /** The app over [estate]: its client, its proxy. Only the tunnel core and the names are not the real ones. */
-    class EstateApp : QitsApp() {
+    open class EstateApp : QitsApp() {
         override val info get() = AppInfo("dev", 1, FakeEstate.DOMAIN)
         override val privateFiles get() = directory
         override fun tunnelCore(log: (String) -> Unit): TunnelCore = estate.core
         override fun baseClient(): OkHttpClient = estate.trusting()
+    }
+
+    /** [EstateApp] as version 2.0, versionCode 2: what an update from versionCode 1 starts. */
+    class UpdatedApp : EstateApp() {
+        override val info get() = AppInfo("2.0", 2, FakeEstate.DOMAIN)
     }
 
     /** The app with the real tunnel core, and its real files. */
@@ -93,6 +104,12 @@ class AppOnDeviceTest {
     }
 
     private fun startOverAnEstate(): EstateApp {
+        prepareEstate()
+        return start()
+    }
+
+    /** A fake estate, and this phone enrolled and signed in over it, for an [EstateApp] to start. */
+    private fun prepareEstate() {
         directory = File(context.cacheDir, "app-on-device").apply { deleteRecursively(); mkdirs() }
         estate = FakeEstate(context.cacheDir)
         closing += {
@@ -101,7 +118,26 @@ class AppOnDeviceTest {
             PreviousRelease.deleteKeys()
         }
         PreviousRelease.leave(directory, Fixtures.tunnel())
-        return start()
+    }
+
+    /**
+     * The app's real "update" preferences, holding [versionCode] as the one the person last knew, or
+     * none. What they held before is put back when the test closes.
+     */
+    private fun knownVersion(versionCode: Int?): SharedPreferences {
+        val preferences = context.getSharedPreferences("update", Context.MODE_PRIVATE)
+        fun store(value: Int?) = preferences.edit(commit = true) {
+            if (value == null) remove(KNOWN_VERSION) else putInt(KNOWN_VERSION, value)
+        }
+        val before = if (preferences.contains(KNOWN_VERSION)) preferences.getInt(KNOWN_VERSION, 0) else null
+        closing += { store(before) }
+        store(versionCode)
+        return preferences
+    }
+
+    private fun openPhoneTab() {
+        awaitText(TITLE)
+        compose.onNode(hasText(context.getString(R.string.tab_phone)) and isSelectable()).performClick()
     }
 
     /** Enrolled and signed in, with an edge at 127.0.0.1:[port], as a phone holds it after an update. */
@@ -238,6 +274,52 @@ class AppOnDeviceTest {
         assertEquals("silence ends no session", SessionState.SignedIn, app.session.state.value)
     }
 
+    /** qits-5070: after an update the Phone tab says which version runs, until the person says OK. */
+    @Test
+    fun afterAnUpdateTheNewVersionIsSaidUntilDismissed() {
+        val preferences = knownVersion(1)
+        prepareEstate()
+        start<UpdatedApp>()
+
+        openPhoneTab()
+        val notice = context.getString(R.string.updated_to, "2.0")
+        awaitText(notice)
+        compose.onNodeWithText(notice).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.updated_dismiss)).performScrollTo().performClick()
+
+        compose.waitUntilDoesNotExist(hasText(notice), WAIT)
+        assertEquals(2, preferences.getInt(KNOWN_VERSION, 0))
+    }
+
+    /** qits-5070: a start in the background, which only delivers the install's result, keeps the notice. */
+    @Test
+    fun aStartBeforeTheDismissalKeepsTheNotice() {
+        val preferences = knownVersion(1)
+        // That first process, as far as the notice goes: nobody sees it, nobody dismisses it.
+        UpdatedNotice(StoredKnownVersion(preferences), versionCode = 2, versionName = "2.0")
+        prepareEstate()
+        start<UpdatedApp>()
+
+        openPhoneTab()
+        val notice = context.getString(R.string.updated_to, "2.0")
+        awaitText(notice)
+        compose.onNodeWithText(notice).performScrollTo().assertIsDisplayed()
+    }
+
+    /** qits-5070: a first install was not updated, so there is nothing to say. */
+    @Test
+    fun aFirstInstallSaysNothingOfAnUpdate() {
+        val preferences = knownVersion(null)
+        prepareEstate()
+        start<UpdatedApp>()
+
+        openPhoneTab()
+        // The home pane shows the build's version, not the one UpdatedApp claims.
+        awaitText(context.getString(R.string.home_version, AppInfo.current.versionName, AppInfo.current.versionCode))
+        compose.onNodeWithText("Updated to", substring = true).assertDoesNotExist()
+        assertEquals(2, preferences.getInt(KNOWN_VERSION, 0))
+    }
+
     private fun listens(port: Int): Boolean = try {
         Socket().use { it.connect(InetSocketAddress(LOOPBACK, port), 1_000) }
         true
@@ -319,6 +401,7 @@ class AppOnDeviceTest {
         const val QUIET = 16_000L
         const val HANDSHAKE_INITIATION = 1
         const val TITLE = "An empty range answers 500"
+        const val KNOWN_VERSION = "known-version-code"
         val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
         /** For [EstateApp], which Android's own constructor call builds. */

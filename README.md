@@ -163,6 +163,7 @@ UI (`QitsUi`), and leaves the app with the Home key. It replaced the checks a pe
 | Refresh | Within 5 s of the return the visible pane shows what changed meanwhile, over a fake estate. | The time a real handshake and a mobile network take. |
 | Removed phone | Told REVOKED, or cut off by the edge: nothing read before is on the screen, and enrolling again leaves no file behind. The real core over an edge that never answers leads to the same screen. | That the real edge drops a revoked peer: qits-network-access-goservice configures ACTIVE peers only. |
 | Update | The files and Keystore keys as release 2026.1220.204535 leaves them are read: enrolled, signed in, the key taken by the real core. | Android replacing the package: the step `self-update test` does that ("Instrumented tests"), with the debug key, because the release key is not in the build. The owner saw an update work on a phone on 2026-12-23. |
+| Updated notice | Over the real UI and the app's preferences, as versionCode 2 after 1: the Phone tab says "Updated to version 2.0." until "OK", also after an earlier start that nobody dismissed it in. A first install says nothing. | A real update and a new process: the versions are claimed by the test's app, in one process. The badge on the tab. |
 
 ## Pacts
 
@@ -193,8 +194,10 @@ it on `STATUS_PENDING_USER_ACTION`. The installed version is the one that instal
 first version with the permission still asks. The app's own offer always comes first: an update starts
 only on a yes.
 
-**What the app says.** Android closes the app to replace it and does not open it again. Before, the
-home pane says that the app closes and can be opened again. After, it says "Updated to version X."
+**What the app says.** Android closes the app to replace it. Whether it comes back by itself is
+Android's choice: on the emulator (Android 17) the release step has found the new version already
+open; do not count on it. Before, the home pane says that the app closes, and to open it again if it
+does not come back. After, it says "Updated to version X."
 (`UpdatedNotice`), with the badge on the Phone tab, until the person dismisses it. The versionCode the
 person last knew is kept in the app's preferences and moves up only on that dismissal: Android starts
 the new version in the background to deliver the install's result, and that start must not use the
