@@ -29,8 +29,10 @@ import eu.wohlben.qits.landing.tunnel.TunnelHttp
 import eu.wohlben.qits.landing.update.ApkDownloader
 import eu.wohlben.qits.landing.update.ApkStore
 import eu.wohlben.qits.landing.update.SelfUpdate
+import eu.wohlben.qits.landing.update.StoredKnownVersion
 import eu.wohlben.qits.landing.update.SystemApkInstaller
 import eu.wohlben.qits.landing.update.UpdateChecker
+import eu.wohlben.qits.landing.update.UpdatedNotice
 import eu.wohlben.qits.landing.work.WorkClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -117,6 +119,10 @@ open class QitsApp : Application() {
     lateinit var selfUpdate: SelfUpdate
         private set
 
+    /** "Updated to version X.", from the first start after an update until the person dismisses it. */
+    lateinit var updatedNotice: UpdatedNotice
+        private set
+
     override fun onCreate() {
         super.onCreate()
         val log: (String) -> Unit = { Log.i(TAG, it) }
@@ -197,6 +203,11 @@ open class QitsApp : Application() {
             scope = scope,
             beforeInstall = session::awaitIdle,
             log = log,
+        )
+        updatedNotice = UpdatedNotice(
+            known = StoredKnownVersion(getSharedPreferences("update", MODE_PRIVATE)),
+            versionCode = info.versionCode,
+            versionName = info.versionName,
         )
     }
 

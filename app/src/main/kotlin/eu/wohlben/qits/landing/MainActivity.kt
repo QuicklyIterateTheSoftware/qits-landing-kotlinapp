@@ -40,6 +40,7 @@ fun QitsUi(app: QitsApp) {
     val foregrounds by app.tunnel.foregrounds.collectAsState()
     val silent by app.edge.silent.collectAsState()
     val update by app.selfUpdate.state.collectAsState()
+    val updatedTo by app.updatedNotice.version.collectAsState()
     val enroll by app.enroller.state.collectAsState()
     val session by app.session.state.collectAsState()
     val signIn by app.signIn.state.collectAsState()
@@ -86,13 +87,16 @@ fun QitsUi(app: QitsApp) {
             onAcceptUpdate = app.selfUpdate::accept,
             onDismissUpdate = app.selfUpdate::dismiss,
             onAllowInstalls = { allowInstalls.launch(app.installer.permissionIntent()) },
+            updatedTo = updatedTo,
+            onDismissUpdated = app.updatedNotice::dismiss,
         )
     }
     if (enroll is EnrollState.Enrolled && session == SessionState.SignedIn) {
         PanesScreen(
             panes = app.panes,
             foregrounds = foregrounds,
-            updateWaiting = update !is UpdateState.Idle && update !is UpdateState.Checking && update !is UpdateState.UpToDate,
+            updateWaiting = updatedTo != null ||
+                (update !is UpdateState.Idle && update !is UpdateState.Checking && update !is UpdateState.UpToDate),
             silent = silent,
             onEnrollAgain = { app.scope.launch(Dispatchers.IO) { app.enroller.forget() } },
             phone = home,

@@ -162,7 +162,7 @@ UI (`QitsUi`), and leaves the app with the Home key. It replaced the checks a pe
 | Background | The real tunnel core sends no packet for 16 s after the app is left, and its proxy port is closed; unstopped it would repeat its handshake every 5 s. No call is made either. | Three whole minutes: nothing is left running that could start later, which `TunnelRefresherTest` holds for the 15-minute refresh. An edge that answers: this one is a silent UDP port. |
 | Refresh | Within 5 s of the return the visible pane shows what changed meanwhile, over a fake estate. | The time a real handshake and a mobile network take. |
 | Removed phone | Told REVOKED, or cut off by the edge: nothing read before is on the screen, and enrolling again leaves no file behind. The real core over an edge that never answers leads to the same screen. | That the real edge drops a revoked peer: qits-network-access-goservice configures ACTIVE peers only. |
-| Update | The files and Keystore keys as release 2026.1220.204535 leaves them are read: enrolled, signed in, the key taken by the real core. | Android replacing the package: the release key is not in the build. The owner saw an update work on a phone on 2026-12-23. |
+| Update | The files and Keystore keys as release 2026.1220.204535 leaves them are read: enrolled, signed in, the key taken by the real core. | Android replacing the package: the step `self-update test` does that ("Instrumented tests"), with the debug key, because the release key is not in the build. The owner saw an update work on a phone on 2026-12-23. |
 
 ## Pacts
 
@@ -184,6 +184,21 @@ When its `versionCode` is above `BuildConfig.VERSION_CODE` the home pane offers 
 yes the app downloads `url`, keeps it only if its size and sha256 are the JSON's, and hands it to a
 `PackageInstaller` session (`REQUEST_INSTALL_PACKAGES`). Without the "install unknown apps"
 permission it opens `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` first and continues on return.
+
+**The system's confirmation.** From Android 12 on, Android installs the update without a dialog of its
+own, because the app updates itself and holds `UPDATE_PACKAGES_WITHOUT_USER_ACTION` (granted at
+install, nobody is asked). The dialog still comes below Android 12, at a second update within 30
+seconds, and whenever Android decides so: it gives no guarantee, so `InstallResultReceiver` still opens
+it on `STATUS_PENDING_USER_ACTION`. The installed version is the one that installs, so the update to the
+first version with the permission still asks. The app's own offer always comes first: an update starts
+only on a yes.
+
+**What the app says.** Android closes the app to replace it and does not open it again. Before, the
+home pane says that the app closes and can be opened again. After, it says "Updated to version X."
+(`UpdatedNotice`), with the badge on the Phone tab, until the person dismisses it. The versionCode the
+person last knew is kept in the app's preferences and moves up only on that dismissal: Android starts
+the new version in the background to deliver the install's result, and that start must not use the
+notice up. A first install says nothing.
 
 - applicationId `eu.wohlben.qits.landing`, minSdk 29, compileSdk and targetSdk 37 (the platform
   ci-slot installs, `platforms;android-37.0`).
@@ -233,11 +248,19 @@ against `FakeEstate` (`app/src/sharedTest`, which the JVM's `PanesTest` uses too
 client with its tunnel controller, but a fake tunnel core whose proxy (`ConnectProxy`) leads every
 host to a MockWebServer. It never brings up a tunnel or reaches a real service.
 
+**The self-update** has a release step of its own, `self-update test` in
+`.config/qits/release-steps.yml`, because replacing the app kills the test's process. On an emulator it
+installs versionCode 1, lets the app install versionCode 2 through `SystemApkInstaller` with nobody
+touching the screen, and opens it: a confirmation dialog would keep it at 1 and fail the step. Both APKs
+have the debug key, not the release key, and the installer is called directly, so the step covers
+neither the download nor the offer. `SelfUpdateOnDeviceTest` is the class it starts; anywhere else,
+`connectedDebugAndroidTest` included, that class skips itself.
+
 ## Releasing
 
 `.config/qits/release.yml` names the `android-app` archetype and the `apk` artifact
 `qits-landing-kotlinapp`. A release request's QA runs `lintDebug testDebugUnitTest assembleDebug`
-with `qits.versionName=qa` and `qits.versionCode=1`. The release worktree runs `assembleRelease`
+with `qits.versionName=qa` and `qits.versionCode=1`, then the emulator steps ("Instrumented tests"). The release worktree runs `assembleRelease`
 with the release version as `versionName` and, as `versionCode`, the whole minutes from
 2026-01-01T00:00Z to the release time. The release build type has no `signingConfig`: Gradle leaves
 `app-release-unsigned.apk`, the archetype copies it to `app/build/outputs/apk/release/app-release.apk`,

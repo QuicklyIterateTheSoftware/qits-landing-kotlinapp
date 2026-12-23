@@ -13,7 +13,10 @@ import androidx.core.net.toUri
 import eu.wohlben.qits.landing.QitsApp
 import java.io.File
 
-/** Installs through a `PackageInstaller` session; needs `REQUEST_INSTALL_PACKAGES`. */
+/**
+ * Installs through a `PackageInstaller` session; needs `REQUEST_INSTALL_PACKAGES`, and
+ * `UPDATE_PACKAGES_WITHOUT_USER_ACTION` to do it without the system's confirmation.
+ */
 class SystemApkInstaller(private val context: Context) : ApkInstaller {
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
@@ -27,7 +30,9 @@ class SystemApkInstaller(private val context: Context) : ApkInstaller {
             setAppPackageName(context.packageName)
             setSize(apk.length())
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // Lets the system skip the confirmation where this app is the installer of record.
+                // Lets the system skip the confirmation: the app updates itself and holds
+                // UPDATE_PACKAGES_WITHOUT_USER_ACTION. It may still ask, for example at a second
+                // update within 30 seconds.
                 setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
         }
@@ -57,7 +62,7 @@ class SystemApkInstaller(private val context: Context) : ApkInstaller {
     }
 }
 
-/** The installer session's result: shows the system's confirmation, reports the outcome. */
+/** The installer session's result: shows the system's confirmation if it asks for one, reports the outcome. */
 class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)

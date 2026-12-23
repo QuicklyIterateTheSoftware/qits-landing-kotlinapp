@@ -1,6 +1,8 @@
 package eu.wohlben.qits.landing
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import eu.wohlben.qits.landing.enroll.AndroidKeystoreWrapper
@@ -27,6 +29,13 @@ class OnDeviceTest {
         instrumentation.waitForIdleSync()
         assertTrue(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
         instrumentation.runOnMainSync { activity.finish() }
+    }
+
+    /** Without it the system asks the person to confirm every self-update (qits-5070). */
+    @Test
+    fun theAppMayUpdateItselfWithoutADialog() {
+        val permission = Manifest.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION
+        assertEquals(permission, PackageManager.PERMISSION_GRANTED, app.checkSelfPermission(permission))
     }
 
     /** The enrollment's private key is sealed by the real Android Keystore, and only its key opens it. */

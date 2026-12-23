@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The self-update: the app installs its own newer APK from the public apk store. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Without it Android asks for a confirmation at every self-update. Granted at install, no
+         question asked; Android 10 and 11 ignore it. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- Enrollment: scanning the device token's QR code (zxing's embedded scanner asks at the scan).
          A phone without a camera pastes the token instead. -->
     <uses-permission android:name="android.permission.CAMERA" />

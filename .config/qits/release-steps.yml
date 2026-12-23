@@ -182,6 +182,7 @@ build:
         activities | grep -E 'ResumedActivity|topActivity=|\* Hist' > "$emu_root/activities" || true
         timeout 20 "$adb" logcat -d 2>/dev/null | tr -d '\r' |
           grep -iE 'PackageInstall|PackageManager|InstallStaging|InstallResult|verifi|ActivityTaskManager|AndroidRuntime| qits *:' |
+          grep -vE 'Instant App installer|ephemeral installer|getInstalledPackages' |
           tail -n 150 > "$emu_root/logcat" || true
       else
         echo "the app updated itself to versionCode 2 in $(($(date +%s) - started)) s, with no dialog"

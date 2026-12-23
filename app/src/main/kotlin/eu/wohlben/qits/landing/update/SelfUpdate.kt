@@ -16,7 +16,7 @@ interface ApkInstaller {
     /** Whether the person allowed this app to install unknown apps. */
     fun canInstall(): Boolean
 
-    /** Starts the install; the system asks the person to confirm. Blocking. */
+    /** Starts the install; the system may ask the person to confirm. Blocking. */
     fun install(apk: File)
 }
 
@@ -33,7 +33,7 @@ sealed interface UpdateState {
     data class NeedsPermission(val release: ApkRelease) : UpdateState
     data class Downloading(val release: ApkRelease, val bytes: Long) : UpdateState
 
-    /** Handed to the system installer, which asks the person to confirm. */
+    /** Handed to the system installer, which may ask the person to confirm. */
     data class Installing(val release: ApkRelease) : UpdateState
     data class Failed(val reason: String) : UpdateState
 }

@@ -40,7 +40,8 @@ import java.time.temporal.ChronoUnit
  * while the phone is not enrolled, the enrollment form ([EnrollCard]); once it is, sign-in
  * ([SignInCard]) until a person is signed in, then Sign out: it is the Phone tab of [PanesScreen] then.
  * [foregrounds] changes every time the app comes to the front; what the pane loads is keyed on
- * it, so the pane refreshes on every onStart.
+ * it, so the pane refreshes on every onStart. [updatedTo] is the version an update just brought, until
+ * the person dismisses it.
  */
 @Composable
 fun HomeScreen(
@@ -59,6 +60,8 @@ fun HomeScreen(
     onDismissUpdate: () -> Unit,
     onAllowInstalls: () -> Unit,
     modifier: Modifier = Modifier,
+    updatedTo: String? = null,
+    onDismissUpdated: () -> Unit = {},
 ) {
     // Keyed on foregrounds: when the app last came to the front.
     var refreshedAt by remember { mutableStateOf<LocalTime?>(null) }
@@ -117,6 +120,7 @@ fun HomeScreen(
                     EnrollCard(enroll, defaultDeviceName, onEnroll)
                 EnrollState.Loading -> Unit
             }
+            updatedTo?.let { UpdatedCard(it, onDismissUpdated) }
             UpdateOffer(update, onAcceptUpdate, onDismissUpdate, onAllowInstalls)
             refreshedAt?.let {
                 Text(
@@ -156,6 +160,17 @@ private fun SignInCard(session: SessionState.SignedOut, signIn: SignInState, onS
                 )
             }
             Button(onClick = onSignIn) { Text(stringResource(R.string.sign_in_accept)) }
+        }
+    }
+}
+
+/** After an update: which version runs now, since the app closed without a word. */
+@Composable
+private fun UpdatedCard(version: String, onDismiss: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(text = stringResource(R.string.updated_to, version), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.updated_dismiss)) }
         }
     }
 }

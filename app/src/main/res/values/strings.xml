@@ -42,11 +42,13 @@
     <string name="update_available">Version %1$s is available.</string>
     <string name="update_needs_permission">Allow qits to install apps to update it.</string>
     <string name="update_downloading">Downloading the update… %1$d%%</string>
-    <string name="update_installing">Installing version %1$s…</string>
+    <string name="update_installing">Installing version %1$s. The app closes; open it again afterwards.</string>
     <string name="update_failed">The update failed: %1$s</string>
     <string name="update_accept">Update</string>
     <string name="update_allow">Allow</string>
     <string name="update_dismiss">Later</string>
+    <string name="updated_to">Updated to version %1$s.</string>
+    <string name="updated_dismiss">OK</string>
     <string name="tab_work">Work</string>
     <string name="tab_releases">Release requests</string>
     <string name="tab_phone">Phone</string>
