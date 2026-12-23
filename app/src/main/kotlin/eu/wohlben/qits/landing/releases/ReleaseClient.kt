@@ -1,0 +1,110 @@
+package eu.wohlben.qits.landing.releases
+
+import eu.wohlben.qits.landing.api.ApiResult
+import eu.wohlben.qits.landing.api.EstateApi
+import eu.wohlben.qits.landing.api.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
+@Serializable
+data class ReleaseSource(val name: String)
+
+/** What a person must sign off on the current fold, and why. [detail]: the paths or threads it names. */
+@Serializable
+data class ApprovalRequirement(
+    val id: String,
+    val reason: String? = null,
+    val detail: List<String> = emptyList(),
+    val satisfied: Boolean = false,
+)
+
+/** One release request. [mergedSha] is its current fold: the commit that would be released. */
+@Serializable
+data class ReleaseRequest(
+    val id: String,
+    val repoId: String,
+    val repoName: String,
+    val qualifiedId: String,
+    val state: String,
+    val mergedSha: String? = null,
+    val detail: String? = null,
+    val sources: List<ReleaseSource> = emptyList(),
+    val approvalRequired: Boolean = false,
+    val approvalState: String? = null,
+    val approvalRequirements: List<ApprovalRequirement> = emptyList(),
+) {
+    /** The branches it carries; `main` is in every fold and says nothing. */
+    val branches: List<String> get() = sources.map { it.name }.filter { it != "main" }
+
+    /** A person must still decide on the current fold: qits-landing-app's rule (`awaitingApproval`). */
+    val awaitsApproval: Boolean
+        get() = approvalRequired && (state == "PENDING" || state == "FOLDED") &&
+            approvalState != "APPROVED" && approvalState != "DECLINED"
+}
+
+@Serializable
+data class ChangedFile(val path: String, val oldPath: String? = null, val changeType: String)
+
+/** The files the fold [mergedSha] changes against the newest release. [detail]: why there are none. */
+@Serializable
+data class ReleaseChanges(
+    val mergedSha: String? = null,
+    val files: List<ChangedFile> = emptyList(),
+    val truncated: Boolean = false,
+    val detail: String? = null,
+)
+
+/**
+ * qits-release's operations of the approvals pane, the ones qits-landing-app's `releases/requests`
+ * makes: `listProjectReleaseRequests`, `getProjectReleaseRequest`, `listReleaseRequestChanges`,
+ * `getReleaseRequestApprovalEligibility` and `approveReleaseRequest`.
+ */
+class ReleaseClient(private val api: EstateApi) {
+    /** The project's requests that wait for a person, in the order the platform answers them. */
+    suspend fun awaitingApproval(projectId: String): ApiResult<List<ReleaseRequest>> =
+        api.get(api.url("release/api/projects", projectId, "release-requests"), RequestList.serializer())
+            .map { list -> list.requests.filter { it.awaitsApproval } }
+
+    suspend fun request(projectId: String, qualifiedId: String): ApiResult<ReleaseRequest> =
+        api.get(api.url("release/api/projects", projectId, "release-requests", qualifiedId), RequestAnswer.serializer())
+            .map { it.request }
+
+    suspend fun changes(request: ReleaseRequest): ApiResult<ReleaseChanges> =
+        api.get(door(request, "changes"), ReleaseChanges.serializer())
+
+    /** The ids of the requirements on the current fold that the signed-in person may satisfy. */
+    suspend fun eligible(request: ReleaseRequest): ApiResult<Set<String>> =
+        api.get(door(request, "approval-eligibility"), EligibilityAnswer.serializer())
+            .map { it.eligibility.eligibleRequirementIds.toSet() }
+
+    /**
+     * Approves exactly the fold [mergedSha], the one the person read. qits-release refuses with a 409
+     * when the request is on another fold by then. No `kind` is sent: the approval holds for this
+     * fold alone.
+     */
+    suspend fun approve(request: ReleaseRequest, mergedSha: String): ApiResult<ReleaseRequest> =
+        api.post(door(request, "approve"), buildJsonObject { put("mergedSha", mergedSha) }, RequestAnswer.serializer())
+            .map { it.request }
+
+    private fun door(request: ReleaseRequest, door: String): HttpUrl =
+        api.url("release/api/repositories", request.repoId, "release-requests", request.id, door)
+
+    @Serializable
+    private class RequestList(val requests: List<ReleaseRequest> = emptyList())
+
+    @Serializable
+    private class RequestAnswer(val request: ReleaseRequest)
+
+    @Serializable
+    private class EligibilityAnswer(val eligibility: Eligibility)
+
+    @Serializable
+    private class Eligibility(val eligibleRequirementIds: List<String> = emptyList())
+
+    companion object {
+        fun base(domain: String): HttpUrl = "https://release.qits.$domain/".toHttpUrl()
+    }
+}

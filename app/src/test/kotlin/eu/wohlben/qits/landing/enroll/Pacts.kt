@@ -1,5 +1,7 @@
 package eu.wohlben.qits.landing.enroll
 
+import au.com.dius.pact.consumer.dsl.DslPart
+import au.com.dius.pact.consumer.dsl.PactDslJsonBody
 import au.com.dius.pact.core.model.V4Interaction
 import au.com.dius.pact.core.model.V4Pact
 import au.com.dius.pact.core.support.Json
@@ -21,3 +23,6 @@ fun V4Pact.referencing(provider: String, operationId: String, trigger: Map<Strin
         )
     }
 }
+
+/** Closes an entry of a `minArrayLike` and the array: the body around it. */
+fun DslPart.closeArrayOf(): PactDslJsonBody = closeObject()!!.closeArray()!! as PactDslJsonBody

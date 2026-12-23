@@ -7,16 +7,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.DeviceName
 import eu.wohlben.qits.landing.enroll.EnrollState
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.ui.HomeScreen
+import eu.wohlben.qits.landing.ui.PanesScreen
 import eu.wohlben.qits.landing.ui.SignInScreen
 import eu.wohlben.qits.landing.ui.QitsTheme
 import eu.wohlben.qits.landing.update.UpdateState
@@ -62,22 +65,34 @@ class MainActivity : ComponentActivity() {
                     )
                     return@QitsTheme
                 }
-                HomeScreen(
-                    info = AppInfo.current,
-                    tunnel = tunnel,
-                    foregrounds = foregrounds,
-                    update = update,
-                    enroll = enroll,
-                    defaultDeviceName = DeviceName.defaultFor(Build.MODEL),
-                    onEnroll = app.enroller::enroll,
-                    session = session,
-                    signIn = signIn,
-                    onSignIn = { (enroll as? EnrollState.Enrolled)?.let { app.signIn.begin(it.peerId) } },
-                    onSignOut = { app.scope.launch(Dispatchers.IO) { app.session.signOut() } },
-                    onAcceptUpdate = app.selfUpdate::accept,
-                    onDismissUpdate = app.selfUpdate::dismiss,
-                    onAllowInstalls = { allowInstalls.launch(app.installer.permissionIntent()) },
-                )
+                val home = @Composable {
+                    HomeScreen(
+                        info = AppInfo.current,
+                        tunnel = tunnel,
+                        foregrounds = foregrounds,
+                        update = update,
+                        enroll = enroll,
+                        defaultDeviceName = DeviceName.defaultFor(Build.MODEL),
+                        onEnroll = app.enroller::enroll,
+                        session = session,
+                        signIn = signIn,
+                        onSignIn = { (enroll as? EnrollState.Enrolled)?.let { app.signIn.begin(it.peerId) } },
+                        onSignOut = { app.scope.launch(Dispatchers.IO) { app.session.signOut() } },
+                        onAcceptUpdate = app.selfUpdate::accept,
+                        onDismissUpdate = app.selfUpdate::dismiss,
+                        onAllowInstalls = { allowInstalls.launch(app.installer.permissionIntent()) },
+                    )
+                }
+                if (enroll is EnrollState.Enrolled && session == SessionState.SignedIn) {
+                    PanesScreen(
+                        panes = app.panes,
+                        foregrounds = foregrounds,
+                        updateWaiting = update !is UpdateState.Idle && update !is UpdateState.Checking && update !is UpdateState.UpToDate,
+                        phone = home,
+                    )
+                } else {
+                    home()
+                }
             }
         }
     }

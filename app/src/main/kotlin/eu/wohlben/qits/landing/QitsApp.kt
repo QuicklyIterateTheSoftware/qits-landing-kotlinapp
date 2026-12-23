@@ -3,6 +3,7 @@ package eu.wohlben.qits.landing
 import android.app.Application
 import android.util.Log
 import androidx.lifecycle.ProcessLifecycleOwner
+import eu.wohlben.qits.landing.api.EstateApi
 import eu.wohlben.qits.landing.auth.AndroidClient
 import eu.wohlben.qits.landing.auth.AuthSession
 import eu.wohlben.qits.landing.auth.BearerInterceptor
@@ -17,6 +18,9 @@ import eu.wohlben.qits.landing.enroll.GomobileKeyPairGenerator
 import eu.wohlben.qits.landing.enroll.PeerTunnelClient
 import eu.wohlben.qits.landing.enroll.RedeemClient
 import eu.wohlben.qits.landing.enroll.TunnelRefresher
+import eu.wohlben.qits.landing.panes.Panes
+import eu.wohlben.qits.landing.panes.StoredProjectChoice
+import eu.wohlben.qits.landing.releases.ReleaseClient
 import eu.wohlben.qits.landing.tunnel.GomobileTunnelCore
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.tunnel.TunnelHttp
@@ -25,6 +29,7 @@ import eu.wohlben.qits.landing.update.ApkStore
 import eu.wohlben.qits.landing.update.SelfUpdate
 import eu.wohlben.qits.landing.update.SystemApkInstaller
 import eu.wohlben.qits.landing.update.UpdateChecker
+import eu.wohlben.qits.landing.work.WorkClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -81,6 +86,10 @@ class QitsApp : Application() {
     lateinit var http: OkHttpClient
         private set
 
+    /** What the Work and Approvals panes show, read through the tunnel with the session's bearer. */
+    lateinit var panes: Panes
+        private set
+
     /** The "install unknown apps" setting and the PackageInstaller session. */
     lateinit var installer: SystemApkInstaller
         private set
@@ -135,6 +144,16 @@ class QitsApp : Application() {
             tunnelRefresher.keepCurrent(
                 combine(tunnel.inFront, session.state) { front, signed -> front && signed == SessionState.SignedIn },
             )
+        }
+        panes = Panes(
+            work = WorkClient(EstateApi(authenticated, WorkClient.base(info.domain))),
+            releases = ReleaseClient(EstateApi(authenticated, ReleaseClient.base(info.domain))),
+            scope = scope,
+            choice = StoredProjectChoice(getSharedPreferences("panes", MODE_PRIVATE)),
+        )
+        // The next session may be another person's: nothing read in this one stays.
+        scope.launch {
+            session.state.collect { if (it is SessionState.SignedOut) panes.clear() }
         }
         // Connections to a stopped tunnel's proxy are dead: drop them, the next start has a new port.
         scope.launch {

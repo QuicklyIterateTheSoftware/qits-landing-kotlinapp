@@ -22,3 +22,7 @@ contracts:
     # Sign-in's code exchange and refresh (issueToken, client qits-android, qits-4201).
     # qits-idp-goservice verifies consumer pacts under the provider name qits-idp-service.
     qits-idp-service: { packages: [maven] }
+    # The Work pane: the project picker, the board, an item, its thread and a comment (qits-4202).
+    qits-projects-goservice: { packages: [maven] }
+    # The approvals pane: the requests, one with its changes, and its approval (qits-4203).
+    qits-release-service: { packages: [maven] }

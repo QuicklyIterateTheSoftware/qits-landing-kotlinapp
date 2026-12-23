@@ -1,6 +1,6 @@
 # Steps this repository adds to the android-app archetype (qits-release-service docs/release-dsl.md,
-# "Steps"). `check kvm` proves the lease got a usable /dev/kvm from `requires: [kvm]`; the emulator
-# tests (qits-4205) will run after it.
+# "Steps"). `check kvm` proves the lease got a usable /dev/kvm from `requires: [kvm]`; the
+# archetype's `emulator tests` (app/src/androidTest, qits-4205) run after it.
 build:
   - name: check kvm
     before: build and test

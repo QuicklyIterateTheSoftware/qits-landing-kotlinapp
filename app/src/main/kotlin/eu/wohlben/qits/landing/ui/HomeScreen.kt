@@ -38,7 +38,7 @@ import java.time.temporal.ChronoUnit
 /**
  * The home pane: the app's name, its version, the estate it was built for and the tunnel's state;
  * while the phone is not enrolled, the enrollment form ([EnrollCard]); once it is, sign-in
- * ([SignInCard]) until a person is signed in, then who is and Sign out.
+ * ([SignInCard]) until a person is signed in, then Sign out: it is the Phone tab of [PanesScreen] then.
  * [foregrounds] changes every time the app comes to the front; what the pane loads is keyed on
  * it, so the pane refreshes on every onStart.
  */
@@ -60,8 +60,7 @@ fun HomeScreen(
     onAllowInstalls: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // The pane's load, keyed on foregrounds: for now it only stamps the time; the panes of the
-    // first slice load their lists here, through the tunnel.
+    // Keyed on foregrounds: when the app last came to the front.
     var refreshedAt by remember { mutableStateOf<LocalTime?>(null) }
     LaunchedEffect(foregrounds) {
         refreshedAt = LocalTime.now().truncatedTo(ChronoUnit.SECONDS)

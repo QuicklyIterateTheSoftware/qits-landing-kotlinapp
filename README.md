@@ -1,9 +1,10 @@
 # qits-landing-kotlinapp
 
 The qits Android app (epic qits-2397): Kotlin, Jetpack Compose with Material 3, one Gradle module
-`app`. For now it shows a placeholder home screen with the app's name, version and the estate it was
-built for, the tunnel's state and, until the phone is enrolled, the enrollment form; once it is,
-sign-in. The panes follow as their own tasks.
+`app`. Until the phone is enrolled it shows the enrollment form, then sign-in; once a person is
+signed in it has three tabs: **Work** (what is in progress, an item with its thread, and commenting),
+**Approvals** (the release requests that wait for a person, and approving one) and **Phone** (the
+version, the tunnel's state, the self-update and sign-out).
 
 ## The tunnel, bound to focus
 
@@ -120,11 +121,31 @@ card says "This phone's peer was revoked; enroll again." Anything else (a refusa
 tunnel, an answer for another peer or one that is no tunnel) keeps the current config, and the
 next interval tries again.
 
+## The panes
+
+`ui/PanesScreen.kt` draws the tabs; `panes/Panes.kt` holds what they show, over `work/WorkClient`
+and `releases/ReleaseClient`, which call the same operations as qits-landing-app through
+`QitsApp.authenticated` (the tunnel and the person's bearer). What is visible is read when it opens
+and on every `onStart` (`TunnelController.foregrounds`); there is no push. A refresh that fails keeps
+what is shown and says why. Only the latest read of a pane counts (`panes/Loader.kt`), and the end of
+a session forgets everything read. Both panes are about one project, picked by name and remembered.
+
+- **Work** (qits-4202) is `listProjectWork?active=true`, nested and ordered as qits-landing-app shows
+  it on a phone (`work/WorkBoard.kt`): READY_FOR_DEV to VERIFYING, with ancestors that are not in
+  progress as greyed context. An item shows its texts as written (Markdown is not rendered), its
+  needs and its comments; a comment is the signed-in person's.
+- **Approvals** (qits-4203) lists the open requests whose approval is outstanding. One shows why it
+  needs a person, what it carries and the files its fold changes. **Approve** is offered on exactly
+  that fold, to someone `approval-eligibility` names, and asks once more before it sends the fold's
+  `mergedSha`. A request that moved to another fold in the meantime is refused by qits-release (409);
+  the app then reads the new one and approves nothing by itself. Declining stays in the web app.
+
 ## Pacts
 
 `RedeemPactTest` (qits-onboarding-goservice, `redeemToken` in the state "an active device token to
 redeem from the qits app"), `PeerTunnelPactTest` (qits-network-access-service, `getPeer` and
-`getPeerTunnel` in "a device peer behind a gateway that routes the overlay") and `IdpTokenPactTest`
+`getPeerTunnel` in "a device peer behind a gateway that routes the overlay"), `WorkPactTest`
+(qits-projects-goservice), `ReleasePactTest` (qits-release-service) and `IdpTokenPactTest`
 (`issueToken` in "an authorization code issued to the android app" and "an android app session to
 refresh"), all from the providers' golden masters. The idp's provider name is `qits-idp-service`:
 qits-idp-goservice verifies every consumer's pact under it. pact-jvm names a file
@@ -144,7 +165,8 @@ permission it opens `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` first and conti
   ci-slot installs, `platforms;android-37.0`).
 - Versions live in `gradle/libs.versions.toml`.
 - Dependencies: Compose (BOM) and Material 3, OkHttp, kotlinx.serialization, `lifecycle-process`,
-  `androidx.webkit`, zxing-android-embedded (the QR scanner), the tunnel `.aar`. Tests: JUnit 5 and pact-jvm 4.6 consumer (`junit5`).
+  `androidx.webkit`, zxing-android-embedded (the QR scanner), the tunnel `.aar`. Tests: JUnit 5,
+  pact-jvm 4.6 consumer (`junit5`) and MockWebServer; on a device Compose's `ui-test-junit4`.
 
 ## Building
 
@@ -181,6 +203,11 @@ because `.config/qits/release.yml` requires `kvm`. It fails when no instrumented
 their JUnit XML to `target/surefire-reports/TEST-connectedDebugAndroidTest-<n>.xml`, where the
 release's `submit reports` counts them with the unit tests. With a device attached:
 `gradle connectedDebugAndroidTest`.
+
+`PanesOnDeviceTest` (qits-4205) walks through the enrollment entry, the sign-in entry and both panes
+against `FakeEstate` (`app/src/sharedTest`, which the JVM's `PanesTest` uses too): the app's own
+client with its tunnel controller, but a fake tunnel core whose proxy (`ConnectProxy`) leads every
+host to a MockWebServer. It never brings up a tunnel or reaches a real service.
 
 ## Releasing
 

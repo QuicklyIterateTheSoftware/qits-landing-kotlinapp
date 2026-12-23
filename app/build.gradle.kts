@@ -47,6 +47,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // The fakes both kinds of tests use: the tunnel core and the estate behind it.
+    sourceSets {
+        listOf("test", "androidTest").forEach { getByName(it).kotlin.directories.add("src/sharedTest/kotlin") }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -82,9 +87,17 @@ dependencies {
     testImplementation(libs.pact.consumer.junit5)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.okhttp.tls)
 
     // The instrumented tests (app/src/androidTest, JUnit 4), run by the release's emulator step.
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.espresso.core)
+    androidTestImplementation(libs.okhttp.mockwebserver)
+    androidTestImplementation(libs.okhttp.tls)
+    // The empty activity the Compose tests draw into.
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
 // JUnit 5 for the JVM unit tests (testDebugUnitTest); their XML lands in

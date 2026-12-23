@@ -1,0 +1,185 @@
+package eu.wohlben.qits.landing
+
+import eu.wohlben.qits.landing.api.EstateApi
+import eu.wohlben.qits.landing.auth.AuthSession
+import eu.wohlben.qits.landing.auth.BearerInterceptor
+import eu.wohlben.qits.landing.auth.SessionStore
+import eu.wohlben.qits.landing.auth.TokenClient
+import eu.wohlben.qits.landing.enroll.FakeKeyWrapper
+import eu.wohlben.qits.landing.panes.Panes
+import eu.wohlben.qits.landing.panes.ProjectChoice
+import eu.wohlben.qits.landing.releases.ReleaseClient
+import eu.wohlben.qits.landing.tunnel.FakeTunnelCore
+import eu.wohlben.qits.landing.tunnel.TunnelController
+import eu.wohlben.qits.landing.tunnel.TunnelCredentials
+import eu.wohlben.qits.landing.tunnel.TunnelHttp
+import eu.wohlben.qits.landing.work.WorkClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * The estate behind the tunnel: one MockWebServer for every service, behind a [ConnectProxy] that
+ * stands where the tunnel core's does. The app's own client goes through it, as on a phone: the real
+ * [TunnelController] and [TunnelHttp], CONNECT to `<app>.qits.example.test`, TLS, and the session's
+ * bearer. The answers have the shape of the providers' golden masters. No tunnel is brought up.
+ */
+class FakeEstate(directory: File) : AutoCloseable {
+    /** A call as a service saw it. */
+    data class Call(val method: String, val host: String, val path: String, val query: String?, val bearer: String?, val body: String)
+
+    val calls = CopyOnWriteArrayList<Call>()
+
+    /** Answers for [answer]: `METHOD path` to (status, body); one set here replaces the usual one. */
+    val overrides = ConcurrentHashMap<String, Pair<Int, String>>()
+
+    /** The fold the waiting request is on; a new one makes an approval of the old one a 409. */
+    @Volatile
+    var fold = FOLD
+
+    @Volatile
+    var approved = false
+    private val comments = CopyOnWriteArrayList(
+        listOf(
+            comment("c-1", "dev", null, "It answers 500 when the range holds no invoice."),
+            comment("c-2", "desk", "demo-1", "On it."),
+        ),
+    )
+
+    private val certificate = HeldCertificate.Builder().addSubjectAlternativeName("*.qits.$DOMAIN").build()
+    private val server = MockWebServer().apply {
+        useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory())
+        protocols = listOf(Protocol.HTTP_1_1)
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = serve(request)
+        }
+        start()
+    }
+
+    private val proxy = ConnectProxy(server.port)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val tunnel = TunnelController(FakeTunnelCore(proxy.port), { TunnelCredentials("{}", "k") }, scope)
+
+    private val trust = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
+    private val http = TunnelHttp.client(
+        tunnel,
+        OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build(),
+    )
+    private val store = SessionStore(File(directory, "fake-estate-session.json"), FakeKeyWrapper()).apply { save("refresh-1") }
+    val session = AuthSession(TokenClient(http, "https://idp.qits.$DOMAIN/idp/token".toHttpUrl()), store).apply { restore() }
+    private val authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
+
+    val choice = object : ProjectChoice {
+        override var slug: String? = null
+    }
+    val panes = Panes(
+        work = WorkClient(EstateApi(authenticated, WorkClient.base(DOMAIN))),
+        releases = ReleaseClient(EstateApi(authenticated, ReleaseClient.base(DOMAIN))),
+        scope = scope,
+        choice = choice,
+    )
+
+    /** How often `METHOD path` was called. */
+    fun count(call: String): Int = calls.count { "${it.method} ${it.path}" == call }
+
+    override fun close() {
+        scope.cancel()
+        proxy.close()
+        server.close()
+    }
+
+    private fun serve(request: RecordedRequest): MockResponse {
+        val call = Call(
+            method = request.method,
+            host = request.headers["Host"].orEmpty().substringBefore(':'),
+            path = request.url.encodedPath,
+            query = request.url.encodedQuery,
+            bearer = request.headers["Authorization"],
+            body = request.body?.utf8().orEmpty(),
+        )
+        calls += call
+        val (code, body) = overrides["${call.method} ${call.path}"] ?: answer(call)
+        return MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build()
+    }
+
+    private fun answer(call: Call): Pair<Int, String> {
+        if (call.host == "idp.qits.$DOMAIN") {
+            return 200 to """{"access_token":"access-1","token_type":"Bearer","expires_in":900,"refresh_token":"refresh-2"}"""
+        }
+        if (call.bearer != "Bearer access-1") return 401 to """{"message":"Not Authorized"}"""
+        return when ("${call.host.substringBefore('.')} ${call.method} ${call.path}") {
+            "projects GET $PROJECTS" -> 200 to """{"entries":[{"project":{"id":"p-1","name":"Demo","slug":"demo"}},
+                {"project":{"id":"p-2","name":"Other","slug":"other"}}]}"""
+            "projects GET $PROJECTS/p-1/work" -> 200 to WORK
+            "projects GET $PROJECTS/p-2/work" -> 200 to """{"entities":[]}"""
+            "projects GET $ITEM" -> 200 to TICKET
+            "projects GET $ITEM/comments" -> 200 to """{"entries":[${comments.joinToString(",") { """{"comment":$it}""" }}]}"""
+            "projects POST $ITEM/comments" -> {
+                val body = call.body.substringAfter("\"body\":\"").substringBeforeLast("\"")
+                val added = comment("c-${comments.size + 1}", "dev", null, body)
+                comments += added
+                200 to """{"comment":$added}"""
+            }
+            "release GET $REQUESTS" -> 200 to """{"requests":[${request("demo-rr-1", "NOT_REQUIRED", required = false)}${
+                if (approved) "" else "," + waiting()
+            }]}"""
+            "release GET $REQUESTS/demo-rr-2" -> 200 to """{"request":${waiting()}}"""
+            "release GET $REQUEST/changes" -> 200 to """{"mergedSha":"$fold","base":"b","files":[
+                {"path":"docs/ranges.md","changeType":"ADDED","oldPath":null},
+                {"path":"src/export.go","changeType":"RENAMED","oldPath":"src/csv.go"}],"truncated":false,"total":2,"detail":null}"""
+            "release GET $REQUEST/approval-eligibility" -> 200 to """{"eligibility":{"viewer":"dev","eligibleRequirementIds":["manual-review"]}}"""
+            "release POST $REQUEST/approve" ->
+                if (call.body != """{"mergedSha":"$fold"}""") {
+                    409 to """{"message":"The request moved to another fold."}"""
+                } else {
+                    approved = true
+                    200 to """{"request":${waiting()}}"""
+                }
+            else -> 404 to """{"message":"no ${call.method} ${call.path}"}"""
+        }
+    }
+
+    private fun waiting() = request("demo-rr-2", if (approved) "APPROVED" else "WAITING", required = true)
+
+    private fun request(id: String, approval: String, required: Boolean) = """{"id":"$id-id","repoId":"r-1","repoName":"demo-service",
+        "qualifiedId":"$id","state":"FOLDED","mergedSha":"$fold","detail":null,"approvalRequired":$required,"approvalState":"$approval",
+        "sources":[{"name":"main"},{"name":"ticket/demo-1"}],"approvalRequirements":${
+        if (required) """[{"id":"manual-review","reason":"a person reviews every release","detail":[],"satisfied":$approved}]""" else "[]"
+    }}"""
+
+    private fun comment(id: String, author: String, agentOf: String?, body: String) =
+        """{"id":"$id","author":"$author","authorAgentOf":${agentOf?.let { "\"$it\"" }},"body":"$body","createdAt":"2026-01-01T00:00:00Z"}"""
+
+    companion object {
+        const val DOMAIN = "example.test"
+        const val FOLD = "1111111111111111111111111111111111111111"
+        const val MOVED_FOLD = "2222222222222222222222222222222222222222"
+        const val PROJECTS = "/projects/api/projects"
+        const val ITEM = "/projects/api/work/demo-4"
+        const val REQUESTS = "/release/api/projects/p-1/release-requests"
+        const val REQUEST = "/release/api/repositories/r-1/release-requests/demo-rr-2-id"
+
+        private const val WORK = """{"entities":[
+            {"id":"e","qualifiedId":"demo-1","title":"Exports","archetype":"EPIC","status":"IMPLEMENTING","parent":null,"priority":0,"blocked":false,"unmetNeeds":0},
+            {"id":"f","qualifiedId":"demo-2","title":"CSV export","archetype":"FEATURE","status":"READY_FOR_DEV","parent":"e","priority":0,"blocked":null,"unmetNeeds":0},
+            {"id":"t","qualifiedId":"demo-4","title":"An empty range answers 500","archetype":"TICKET","status":"VERIFYING","parent":null,"priority":0,"blocked":false,"unmetNeeds":1},
+            {"id":"r","qualifiedId":"demo-5","title":"Only reported","archetype":"TICKET","status":"REPORTED","parent":null,"priority":0,"blocked":false,"unmetNeeds":0}]}"""
+        private const val TICKET = """{"id":"t","qualifiedId":"demo-4","title":"An empty range answers 500","archetype":"TICKET","status":"VERIFYING",
+            "description":null,"impetus":"Ranges without an invoice fail.","assignee":"dev","blocked":false,
+            "acceptanceCriteria":["An empty range is an empty file."],
+            "needs":[{"qualifiedId":"demo-3","title":"Shared ranges","status":"VERIFIED","currentStatus":"REFINED","met":false}]}"""
+    }
+}
