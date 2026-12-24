@@ -1,6 +1,8 @@
 package eu.wohlben.qits.landing.panes
 
 import eu.wohlben.qits.landing.FakeEstate
+import eu.wohlben.qits.landing.work.Project
+import eu.wohlben.qits.landing.work.WorkBoard
 import eu.wohlben.qits.landing.work.WorkFilter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -28,7 +30,7 @@ class PanesTest {
 
     private lateinit var estate: FakeEstate
     private val panes get() = estate.panes
-    private val key = RequestKey("p-1", "demo-rr-2")
+    private val key = RequestKey("demo", "demo-rr-2")
 
     @BeforeEach
     fun setUp() {
@@ -47,7 +49,7 @@ class PanesTest {
 
     @Test
     fun `the board is the project's active work, asked with the person's bearer`() {
-        panes.loadBoard("p-1")
+        panes.loadBoard("demo")
 
         assertEquals(listOf("demo-1", "demo-2", "demo-4", "demo-5"), panes.board.value().map { it.qualifiedId })
         val call = estate.calls.single { it.host == "projects.qits.example.test" }
@@ -107,7 +109,7 @@ class PanesTest {
 
     @Test
     fun `every open request is listed, the ones that wait for an approval first`() {
-        panes.loadRequests("p-1")
+        panes.loadRequests("demo")
 
         val listed = panes.requests.value()
         assertEquals(listOf("demo-rr-2", "demo-rr-1", "demo-rr-3"), listed.map { it.qualifiedId })
@@ -117,7 +119,7 @@ class PanesTest {
 
     @Test
     fun `a request without an approval gate offers no Approve`() {
-        panes.openRequest(RequestKey("p-1", "demo-rr-1"))
+        panes.openRequest(RequestKey("demo", "demo-rr-1"))
 
         val detail = panes.request.value()
         assertEquals(FakeEstate.FOLD, detail.request.mergedSha)
@@ -131,13 +133,65 @@ class PanesTest {
         assertEquals(FakeEstate.FOLD, detail.approvable)
         assertEquals(listOf("docs/ranges.md", "src/export.go"), detail.changes.files.map { it.path })
 
-        panes.approve(key, detail.request, detail.approvable!!)
+        panes.approve(key, detail.approvable!!)
 
         panes.approving.await { it == WriteState.Done }
         val after = panes.request.value()
         assertEquals("APPROVED", after.request.approvalState)
         assertNull(after.approvable)
-        assertEquals("""{"mergedSha":"${FakeEstate.FOLD}"}""", estate.calls.single { it.path.endsWith("/approve") }.body)
+        val sent = estate.calls.single { it.path.endsWith("/approve") }
+        assertEquals("""{"mergedSha":"${FakeEstate.FOLD}"}""", sent.body)
+        assertEquals("/release/api/repositories/-/release-requests/demo-rr-2/approve?project=demo", "${sent.path}?${sent.query}")
+    }
+
+    @Test
+    fun `answers without any technical id are read, listed and approved`() {
+        estate.technicalIds = false
+        panes.loadProjects()
+        assertEquals(listOf(Project("Demo", "demo"), Project("Other", "other")), panes.projects.value())
+        panes.loadBoard("demo")
+        assertEquals(
+            listOf("0 demo-1", "1 demo-2", "0 demo-4", "0 demo-5"),
+            WorkBoard.rows(panes.board.value(), WorkFilter.ALL).map { "${it.depth} ${it.entry.qualifiedId}" },
+        )
+        panes.openItem("demo-4")
+        assertEquals(2, panes.item.value().comments.size)
+        panes.comment("demo-4", "Seen here too.")
+        panes.commenting.await { it == WriteState.Done }
+        assertEquals(3, panes.item.value().comments.size)
+        panes.loadRequests("demo")
+        assertEquals(listOf("demo-rr-2", "demo-rr-1", "demo-rr-3"), panes.requests.value().map { it.qualifiedId })
+
+        panes.openRequest(key)
+        panes.approve(key, panes.request.value().approvable!!)
+
+        panes.approving.await { it == WriteState.Done }
+        assertEquals("APPROVED", panes.request.value().request.approvalState)
+    }
+
+    @Test
+    fun `a request is listed once, and by its own id where its repository has no name`() {
+        estate.overrides["GET ${FakeEstate.REQUESTS}"] = 200 to """{"requests":[
+            {"qualifiedId":"demo-rr-7","repoName":null,"projectSlug":null,"state":"FOLDED"},
+            {"qualifiedId":"demo-rr-8","repoName":"demo-service","state":"FOLDED"},
+            {"qualifiedId":"demo-rr-8","repoName":"demo-service","state":"REJECTED"}]}"""
+
+        panes.loadRequests("demo")
+
+        assertEquals(listOf("demo-rr-7", "demo-service"), panes.requests.value().map { it.title })
+    }
+
+    @Test
+    fun `a remembered project that names none by its slug gives way to the first one`() {
+        // An id, or a slug that is gone.
+        FakeEstate(dir, storedSlug = "00000000-0000-4000-8000-000000000001").use { remembering ->
+            remembering.tunnel.onStart(NoOwner)
+            remembering.panes.loadProjects()
+
+            val listed = remembering.panes.projects.value()
+            assertEquals("demo", remembering.panes.selected(listed, remembering.panes.slug.value)?.slug)
+            assertEquals(SessionState.SignedIn, remembering.session.state.value)
+        }
     }
 
     @Test
@@ -146,7 +200,7 @@ class PanesTest {
         val read = panes.request.value()
         estate.fold = FakeEstate.MOVED_FOLD
 
-        panes.approve(key, read.request, read.approvable!!)
+        panes.approve(key, read.approvable!!)
 
         assertTrue(panes.approving.await { it is WriteState.Failed }.toString().contains("moved to another fold"))
         assertEquals(FakeEstate.MOVED_FOLD, panes.request.await { it.value?.request?.mergedSha == FakeEstate.MOVED_FOLD }.value?.approvable)
@@ -162,21 +216,21 @@ class PanesTest {
 
         // Not known: offered, and qits-release decides.
         estate.overrides[eligibility] = 500 to "{}"
-        panes.openRequest(RequestKey("p-1", "demo-rr-2"))
+        panes.openRequest(RequestKey("demo", "demo-rr-2"))
         assertEquals(FakeEstate.FOLD, panes.request.value().approvable)
 
         estate.overrides["GET ${FakeEstate.REQUEST}/changes"] = 200 to """{"mergedSha":"${FakeEstate.MOVED_FOLD}","files":[]}"""
-        panes.openRequest(RequestKey("p-1", "demo-rr-2"))
+        panes.openRequest(RequestKey("demo", "demo-rr-2"))
         assertNull(panes.request.value().approvable)
     }
 
     @Test
     fun `a failed refresh keeps what is shown and says so`() {
-        panes.loadBoard("p-1")
+        panes.loadBoard("demo")
         panes.board.settled()
-        estate.overrides["GET ${FakeEstate.PROJECTS}/p-1/work"] = 503 to "<html>"
+        estate.overrides["GET ${FakeEstate.PROJECTS}/demo/work"] = 503 to "<html>"
 
-        panes.loadBoard("p-1")
+        panes.loadBoard("demo")
 
         val after = panes.board.settled()
         assertEquals(PaneError.Refused(503, null), after.error)
@@ -186,7 +240,7 @@ class PanesTest {
     @Test
     fun `a session that ended is not an error on the pane`() {
         estate.session.signOut()
-        panes.loadBoard("p-1")
+        panes.loadBoard("demo")
 
         assertEquals(Loaded<Nothing>(), panes.board.await { !it.loading })
         assertEquals(SessionState.SignedOut(), estate.session.state.value)

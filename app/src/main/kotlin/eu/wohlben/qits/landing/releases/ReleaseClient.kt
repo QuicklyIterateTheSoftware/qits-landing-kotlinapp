@@ -21,13 +21,14 @@ data class ApprovalRequirement(
     val satisfied: Boolean = false,
 )
 
-/** One release request. [mergedSha] is its current fold: the commit that would be released. */
+/**
+ * One release request, named by its [qualifiedId]. [repoName] is null when its repository had no name.
+ * [mergedSha] is its current fold: the commit that would be released.
+ */
 @Serializable
 data class ReleaseRequest(
-    val id: String,
-    val repoId: String,
-    val repoName: String,
     val qualifiedId: String,
+    val repoName: String? = null,
     val state: String,
     val mergedSha: String? = null,
     val detail: String? = null,
@@ -38,6 +39,9 @@ data class ReleaseRequest(
     val approvalState: String? = null,
     val approvalRequirements: List<ApprovalRequirement> = emptyList(),
 ) {
+    /** What it is a release of, for a person: its repository, or the request where that has no name. */
+    val title: String get() = repoName ?: qualifiedId
+
     /** The branches it carries; `main` is in every fold and says nothing. */
     val branches: List<String> get() = sources.map { it.name }.filter { it != "main" }
 
@@ -71,27 +75,29 @@ data class ReleaseChanges(
 /**
  * qits-release's operations of the Release requests pane, the ones qits-landing-app's `releases/requests`
  * makes: `listProjectReleaseRequests`, `getProjectReleaseRequest`, `listReleaseRequestChanges`,
- * `getReleaseRequestApprovalEligibility` and `approveReleaseRequest`.
+ * `getReleaseRequestApprovalEligibility` and `approveReleaseRequest`. A project is named by its slug,
+ * a request by its qualified id.
  */
 class ReleaseClient(private val api: EstateApi) {
     /**
      * The project's open requests: those that wait for a person's approval first, each part in the
-     * order the platform answers them (what runs, what is next, what waits).
+     * order the platform answers them (what runs, what is next, what waits). A request stands once in
+     * it, as the qualified id is its key on the screen.
      */
-    suspend fun open(projectId: String): ApiResult<List<ReleaseRequest>> =
-        api.get(api.url("release/api/projects", projectId, "release-requests"), RequestList.serializer())
-            .map { list -> list.requests.filter { it.isOpen }.sortedByDescending { it.awaitsApproval } }
+    suspend fun open(project: String): ApiResult<List<ReleaseRequest>> =
+        api.get(api.url("release/api/projects", project, "release-requests"), RequestList.serializer())
+            .map { list -> list.requests.filter { it.isOpen }.distinctBy { it.qualifiedId }.sortedByDescending { it.awaitsApproval } }
 
-    suspend fun request(projectId: String, qualifiedId: String): ApiResult<ReleaseRequest> =
-        api.get(api.url("release/api/projects", projectId, "release-requests", qualifiedId), RequestAnswer.serializer())
+    suspend fun request(project: String, qualifiedId: String): ApiResult<ReleaseRequest> =
+        api.get(api.url("release/api/projects", project, "release-requests", qualifiedId), RequestAnswer.serializer())
             .map { it.request }
 
-    suspend fun changes(request: ReleaseRequest): ApiResult<ReleaseChanges> =
-        api.get(door(request, "changes"), ReleaseChanges.serializer())
+    suspend fun changes(project: String, qualifiedId: String): ApiResult<ReleaseChanges> =
+        api.get(door(project, qualifiedId, "changes"), ReleaseChanges.serializer())
 
     /** The ids of the requirements on the current fold that the signed-in person may satisfy. */
-    suspend fun eligible(request: ReleaseRequest): ApiResult<Set<String>> =
-        api.get(door(request, "approval-eligibility"), EligibilityAnswer.serializer())
+    suspend fun eligible(project: String, qualifiedId: String): ApiResult<Set<String>> =
+        api.get(door(project, qualifiedId, "approval-eligibility"), EligibilityAnswer.serializer())
             .map { it.eligibility.eligibleRequirementIds.toSet() }
 
     /**
@@ -99,12 +105,18 @@ class ReleaseClient(private val api: EstateApi) {
      * when the request is on another fold by then. No `kind` is sent: the approval holds for this
      * fold alone.
      */
-    suspend fun approve(request: ReleaseRequest, mergedSha: String): ApiResult<ReleaseRequest> =
-        api.post(door(request, "approve"), buildJsonObject { put("mergedSha", mergedSha) }, RequestAnswer.serializer())
-            .map { it.request }
+    suspend fun approve(project: String, qualifiedId: String, mergedSha: String): ApiResult<ReleaseRequest> =
+        api.post(
+            door(project, qualifiedId, "approve"),
+            buildJsonObject { put("mergedSha", mergedSha) },
+            RequestAnswer.serializer(),
+        ).map { it.request }
 
-    private fun door(request: ReleaseRequest, door: String): HttpUrl =
-        api.url("release/api/repositories", request.repoId, "release-requests", request.id, door)
+    private fun door(project: String, qualifiedId: String, door: String): HttpUrl =
+        api.url(
+            "release/api/repositories", ITS_REPOSITORY, "release-requests", qualifiedId, door,
+            query = mapOf("project" to project),
+        )
 
     @Serializable
     private class RequestList(val requests: List<ReleaseRequest> = emptyList())
@@ -119,6 +131,12 @@ class ReleaseClient(private val api: EstateApi) {
     private class Eligibility(val eligibleRequirementIds: List<String> = emptyList())
 
     companion object {
+        /**
+         * qits-release's word for "the repository of the request that is named", as in qits-landing-app:
+         * a repository's name may change while its request is open.
+         */
+        private const val ITS_REPOSITORY = "-"
+
         fun base(domain: String): HttpUrl = "https://release.qits.$domain/".toHttpUrl()
     }
 }

@@ -139,6 +139,13 @@ and on every `onStart` (`TunnelController.foregrounds`); there is no push. A ref
 what is shown and says why. Only the latest read of a pane counts (`panes/Loader.kt`), and the end of
 a session forgets everything read. Both panes are about one project, picked by name and remembered.
 
+Everything is named by its readable id (qits-5169): a project by its slug, a work item and a release
+request by their qualified ids. A door of a request is
+`/release/api/repositories/-/release-requests/<qualified id>/...?project=<slug>`, where `-` is the
+request's own repository, as in qits-landing-app. No technical id of an answer is read. The one the app
+has is the phone's peer id at network-access, which has no readable one. The phone remembers a slug;
+one that names no project gives way to the first project.
+
 - **Work** (qits-4202) is `listProjectWork?active=true`, nested and ordered as qits-landing-app shows
   it on a phone (`work/WorkBoard.kt`): a filter picks the statuses (qits-5024): In progress
   (IMPLEMENTING to VERIFYING, the first start's choice), Ready, Reported (and refined) or All open;
@@ -175,6 +182,9 @@ redeem from the qits app"), `PeerTunnelPactTest` (qits-network-access-service, `
 refresh"), all from the providers' golden masters. The idp's provider name is `qits-idp-service`:
 qits-idp-goservice verifies every consumer's pact under it. pact-jvm names a file
 `<consumer>-<provider>.json`; the test task renames it to `pacts/qits-landing-kotlinapp_<provider>.json`.
+
+`listProjectWork` is asked in "a refinement room named by its work item": of the states with work only
+that one names its project's slug. qits-release's states all have the project `contract`.
 
 ## Self-update
 

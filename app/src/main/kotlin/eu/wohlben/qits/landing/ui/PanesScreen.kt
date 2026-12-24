@@ -130,19 +130,19 @@ fun PanesScreen(
                     drafts.SaveableStateProvider(item) { WorkItemScreen(panes, item, onBack = { openItem = null }) }
                 }
                 tab == PaneTab.WORK -> {
-                    LaunchedEffect(project.id, foregrounds) { panes.loadBoard(project.id) }
-                    WorkScreen(panes, picker, onRetry = { panes.loadBoard(project.id) }, onOpen = { openItem = it })
+                    LaunchedEffect(project.slug, foregrounds) { panes.loadBoard(project.slug) }
+                    WorkScreen(panes, picker, onRetry = { panes.loadBoard(project.slug) }, onOpen = { openItem = it })
                 }
                 request != null -> {
-                    val key = RequestKey(project.id, request)
+                    val key = RequestKey(project.slug, request)
                     BackHandler { openRequest = null }
                     LaunchedEffect(key) { panes.openRequest(key) }
                     RefreshOnReturn(foregrounds) { panes.refreshRequest() }
                     ReleaseRequestScreen(panes, key, onBack = { openRequest = null })
                 }
                 else -> {
-                    LaunchedEffect(project.id, foregrounds) { panes.loadRequests(project.id) }
-                    ReleasesScreen(panes, picker, onRetry = { panes.loadRequests(project.id) }, onOpen = { openRequest = it })
+                    LaunchedEffect(project.slug, foregrounds) { panes.loadRequests(project.slug) }
+                    ReleasesScreen(panes, picker, onRetry = { panes.loadRequests(project.slug) }, onOpen = { openRequest = it })
                 }
             }
         }

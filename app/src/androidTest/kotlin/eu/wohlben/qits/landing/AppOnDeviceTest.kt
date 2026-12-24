@@ -205,7 +205,7 @@ class AppOnDeviceTest {
 
         toBackground(app)
         val before = estate.calls.size
-        estate.overrides["GET ${FakeEstate.PROJECTS}/p-1/work"] = 200 to FakeEstate.WORK.replace(TITLE, "Changed meanwhile")
+        estate.overrides["GET ${FakeEstate.PROJECTS}/demo/work"] = 200 to FakeEstate.WORK.replace(TITLE, "Changed meanwhile")
         Thread.sleep(QUIET)
         assertEquals("calls in the background", before, estate.calls.size)
         assertEquals("tunnels left running", estate.core.starts.get(), estate.core.stops.get())

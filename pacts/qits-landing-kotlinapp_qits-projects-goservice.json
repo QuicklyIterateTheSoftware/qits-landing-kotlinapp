@@ -22,14 +22,11 @@
         ]
       },
       "description": "the project picker: listProjects",
-      "key": "1e256e75",
+      "key": "dfe995a4",
       "pending": false,
       "providerStates": [
         {
-          "name": "a project exists",
-          "params": {
-            "projectId": "00000000-0000-4000-8000-000000000001"
-          }
+          "name": "a project exists"
         }
       ],
       "request": {
@@ -42,7 +39,6 @@
             "entries": [
               {
                 "project": {
-                  "id": "00000000-0000-4000-8000-000000000001",
                   "name": "Contract project",
                   "slug": "contract-00000001"
                 }
@@ -65,15 +61,6 @@
                 {
                   "match": "type",
                   "min": 1
-                }
-              ]
-            },
-            "$.entries[*].project.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
                 }
               ]
             },
@@ -116,6 +103,164 @@
         "references": {
           "qits-call": {
             "app": "qits-projects-goservice",
+            "operationId": "listProjectWork"
+          },
+          "qits-trigger": {
+            "app": "qits-landing-kotlinapp",
+            "event": "onStart",
+            "kind": "event"
+          }
+        },
+        "testname": "eu.wohlben.qits.landing.work.WorkPactTest.the board shows the work that is reported(MockServer)",
+        "text": [
+
+        ]
+      },
+      "description": "the work in progress: listProjectWork",
+      "key": "32e1d051",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a refinement room named by its work item",
+          "params": {
+            "qualifiedId": "contract-00000001-1",
+            "slug": "contract-00000001"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "STRING",
+            "expression": "/projects/api/projects/${slug}/work",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "query": {
+            "active": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "true"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/projects/api/projects/contract-00000001/work",
+        "query": {
+          "active": [
+            "true"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "entities": [
+              {
+                "archetype": "TICKET",
+                "priority": 0,
+                "qualifiedId": "contract-00000001-1",
+                "status": "REPORTED",
+                "title": "Export invoices as CSV",
+                "unmetNeeds": 0
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.entities": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.entities[*].archetype": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].priority": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.entities[*].qualifiedId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].status": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].title": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].unmetNeeds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-projects-goservice",
             "operationId": "getWork"
           },
           "qits-trigger": {
@@ -130,13 +275,12 @@
         ]
       },
       "description": "one work item: getWork",
-      "key": "b809aaee",
+      "key": "79cdd21d",
       "pending": false,
       "providerStates": [
         {
           "name": "a ticket that needs another",
           "params": {
-            "projectId": "00000000-0000-4000-8000-000000000001",
             "qualifiedId": "contract-00000001-2"
           }
         }
@@ -326,16 +470,13 @@
         ]
       },
       "description": "comment on a work item: addWorkComment",
-      "key": "c55ae421",
+      "key": "acc14ebe",
       "pending": false,
       "providerStates": [
         {
           "name": "a ticket with a comment",
           "params": {
-            "commentId": "00000000-0000-4000-8000-000000000004",
-            "projectId": "00000000-0000-4000-8000-000000000001",
-            "qualifiedId": "contract-00000001-1",
-            "ticketId": "00000000-0000-4000-8000-000000000003"
+            "qualifiedId": "contract-00000001-1"
           }
         }
       ],
@@ -381,8 +522,7 @@
             "comment": {
               "author": "dev",
               "body": "The range 2026-07-01 to 2026-09-30 reproduces it.",
-              "createdAt": "2026-01-01T00:00:00Z",
-              "id": "00000000-0000-4000-8000-000000000004"
+              "createdAt": "2026-01-01T00:00:00Z"
             }
           },
           "contentType": "application/json",
@@ -416,15 +556,6 @@
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.comment.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
                 }
               ]
             }
@@ -465,16 +596,13 @@
         ]
       },
       "description": "the thread of a work item: listWorkComments",
-      "key": "e597cd9d",
+      "key": "ccfe383a",
       "pending": false,
       "providerStates": [
         {
           "name": "a ticket with a comment",
           "params": {
-            "commentId": "00000000-0000-4000-8000-000000000004",
-            "projectId": "00000000-0000-4000-8000-000000000001",
-            "qualifiedId": "contract-00000001-1",
-            "ticketId": "00000000-0000-4000-8000-000000000003"
+            "qualifiedId": "contract-00000001-1"
           }
         }
       ],
@@ -497,8 +625,7 @@
                 "comment": {
                   "author": "dev",
                   "body": "It answers 500 when the range holds no invoice.",
-                  "createdAt": "2026-01-01T00:00:00Z",
-                  "id": "00000000-0000-4000-8000-000000000004"
+                  "createdAt": "2026-01-01T00:00:00Z"
                 }
               }
             ]
@@ -543,183 +670,6 @@
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.entries[*].comment.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-                }
-              ]
-            }
-          },
-          "header": {
-            "Content-Type": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "application/json.*"
-                }
-              ]
-            }
-          }
-        },
-        "status": 200
-      },
-      "transport": "http",
-      "type": "Synchronous/HTTP"
-    },
-    {
-      "comments": {
-        "references": {
-          "qits-call": {
-            "app": "qits-projects-goservice",
-            "operationId": "listProjectWork"
-          },
-          "qits-trigger": {
-            "app": "qits-landing-kotlinapp",
-            "event": "onStart",
-            "kind": "event"
-          }
-        },
-        "testname": "eu.wohlben.qits.landing.work.WorkPactTest.the board shows the work that is ready(MockServer)",
-        "text": [
-
-        ]
-      },
-      "description": "the work in progress: listProjectWork",
-      "key": "81aecece",
-      "pending": false,
-      "providerStates": [
-        {
-          "name": "an epic with features and tasks",
-          "params": {
-            "projectId": "00000000-0000-4000-8000-000000000001",
-            "qualifiedId": "contract-00000001-1"
-          }
-        }
-      ],
-      "request": {
-        "generators": {
-          "path": {
-            "dataType": "STRING",
-            "expression": "/projects/api/projects/${projectId}/work",
-            "type": "ProviderState"
-          }
-        },
-        "matchingRules": {
-          "query": {
-            "active": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "true"
-                }
-              ]
-            }
-          }
-        },
-        "method": "GET",
-        "path": "/projects/api/projects/00000000-0000-4000-8000-000000000001/work",
-        "query": {
-          "active": [
-            "true"
-          ]
-        }
-      },
-      "response": {
-        "body": {
-          "content": {
-            "entities": [
-              {
-                "archetype": "EPIC",
-                "id": "00000000-0000-4000-8000-000000000002",
-                "priority": 0,
-                "qualifiedId": "contract-00000001-1",
-                "status": "READY_FOR_DEV",
-                "title": "Nested epic",
-                "unmetNeeds": 0
-              }
-            ]
-          },
-          "contentType": "application/json",
-          "encoded": false
-        },
-        "headers": {
-          "Content-Type": [
-            "application/json"
-          ]
-        },
-        "matchingRules": {
-          "body": {
-            "$.entities": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type",
-                  "min": 1
-                }
-              ]
-            },
-            "$.entities[*].archetype": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.entities[*].id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-                }
-              ]
-            },
-            "$.entities[*].priority": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "integer"
-                }
-              ]
-            },
-            "$.entities[*].qualifiedId": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.entities[*].status": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.entities[*].title": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.entities[*].unmetNeeds": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "integer"
                 }
               ]
             }

@@ -48,8 +48,8 @@ data class RequestDetail(
         get() = request.mergedSha?.takeIf { request.awaitsApproval && changesAreOfThisFold && mayApprove }
 }
 
-/** A request, by its project and its qualified id. */
-data class RequestKey(val projectId: String, val qualifiedId: String)
+/** A request, by its project's slug and its qualified id. */
+data class RequestKey(val project: String, val qualifiedId: String)
 
 /** Where a write stands. */
 sealed interface WriteState {
@@ -115,9 +115,9 @@ class Panes(
     fun selected(listed: List<Project>?, slug: String?): Project? =
         listed?.firstOrNull { it.slug == slug } ?: listed?.firstOrNull()
 
-    fun loadBoard(projectId: String) = boardLoader.load(projectId)
+    fun loadBoard(project: String) = boardLoader.load(project)
 
-    fun loadRequests(projectId: String) = requestsLoader.load(projectId)
+    fun loadRequests(project: String) = requestsLoader.load(project)
 
     fun openItem(qualifiedId: String) {
         _commenting.value = WriteState.Idle
@@ -154,10 +154,10 @@ class Panes(
      * request may have moved to another fold since: qits-release then refuses, and the request is
      * read again so the person sees the new one. Nothing is ever approved on their behalf.
      */
-    fun approve(key: RequestKey, request: ReleaseRequest, mergedSha: String) {
+    fun approve(key: RequestKey, mergedSha: String) {
         if (!_approving.compareAndSetSending()) return
         scope.launch {
-            when (val result = releases.approve(request, mergedSha)) {
+            when (val result = releases.approve(key.project, key.qualifiedId, mergedSha)) {
                 is ApiResult.Ok -> {
                     requestLoader.update(key) { it.copy(request = result.value) }
                     _approving.value = WriteState.Done
@@ -189,10 +189,10 @@ class Panes(
     }
 
     private suspend fun readRequest(key: RequestKey): ApiResult<RequestDetail> =
-        releases.request(key.projectId, key.qualifiedId).then { request ->
+        releases.request(key.project, key.qualifiedId).then { request ->
             coroutineScope {
-                val eligible = async { releases.eligible(request) }
-                releases.changes(request).then { changes ->
+                val eligible = async { releases.eligible(key.project, key.qualifiedId) }
+                releases.changes(key.project, key.qualifiedId).then { changes ->
                     ApiResult.Ok(RequestDetail(request, changes, (eligible.await() as? ApiResult.Ok)?.value))
                 }
             }

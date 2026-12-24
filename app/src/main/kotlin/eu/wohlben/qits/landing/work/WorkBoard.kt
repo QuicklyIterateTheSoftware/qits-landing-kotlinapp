@@ -38,13 +38,13 @@ object WorkBoard {
      */
     fun rows(entries: List<WorkEntry>, filter: WorkFilter): List<WorkRow> {
         val work = entries.filter { it.archetype in WORK }
-        val children = work.filter { it.parent != null }.groupBy { it.parent }
+        val children = work.filter { it.parentQualifiedId != null }.groupBy { it.parentQualifiedId }
         fun walk(entry: WorkEntry, depth: Int): List<WorkRow> {
-            val below = children[entry.id].orEmpty().sortedWith(ORDER).flatMap { walk(it, depth + 1) }
+            val below = children[entry.qualifiedId].orEmpty().sortedWith(ORDER).flatMap { walk(it, depth + 1) }
             val admitted = filter.admits(entry.status)
             return if (admitted || below.isNotEmpty()) listOf(WorkRow(entry, depth, context = !admitted)) + below else emptyList()
         }
-        return work.filter { it.parent == null }.sortedWith(ORDER).flatMap { walk(it, 0) }
+        return work.filter { it.parentQualifiedId == null }.sortedWith(ORDER).flatMap { walk(it, 0) }
     }
 
     private val ORDER = compareByDescending<WorkEntry> { it.priority }.thenBy { numberOf(it.qualifiedId) }

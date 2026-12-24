@@ -32,18 +32,12 @@ import org.junit.jupiter.api.extension.ExtendWith
 class WorkPactTest {
     companion object {
         const val PROVIDER = "qits-projects-goservice"
-        const val PROJECT_ID = "00000000-0000-4000-8000-000000000001"
-        const val ID = "00000000-0000-4000-8000-000000000002"
+        const val PROJECT = "contract-00000001"
         const val EPIC = "contract-00000001-1"
         const val TICKET = "contract-00000001-2"
         const val COMMENT = "The range 2026-07-01 to 2026-09-30 reproduces it."
         val ON_START = mapOf("kind" to "event", "event" to "onStart")
-        val COMMENTED = mapOf(
-            "commentId" to "00000000-0000-4000-8000-000000000004",
-            "projectId" to PROJECT_ID,
-            "qualifiedId" to EPIC,
-            "ticketId" to "00000000-0000-4000-8000-000000000003",
-        )
+        val COMMENTED = mapOf("qualifiedId" to EPIC)
     }
 
     private fun client(server: MockServer) = WorkClient(EstateApi(OkHttpClient(), "${server.getUrl()}/".toHttpUrl()))
@@ -55,7 +49,7 @@ class WorkPactTest {
 
     @Pact(consumer = CONSUMER)
     fun listProjects(builder: PactDslWithProvider): V4Pact = builder
-        .given("a project exists", mapOf("projectId" to PROJECT_ID))
+        .given("a project exists")
         .uponReceiving("the project picker: listProjects")
         .method("GET")
         .path("/projects/api/projects")
@@ -66,9 +60,8 @@ class WorkPactTest {
             PactDslJsonBody()
                 .minArrayLike("entries", 1)
                 .`object`("project")
-                .uuid("id", PROJECT_ID)
                 .stringType("name", "Contract project")
-                .stringType("slug", "contract-00000001")
+                .stringType("slug", PROJECT)
                 .closeObject()!!
                 .closeObject()!!
                 .closeArray()!!,
@@ -79,28 +72,28 @@ class WorkPactTest {
     @Test
     @PactTestFor(pactMethod = "listProjects")
     fun `the picker names the projects`(server: MockServer) = runBlocking {
-        assertEquals(listOf(Project(PROJECT_ID, "Contract project", "contract-00000001")), ok(client(server).projects()))
+        assertEquals(listOf(Project("Contract project", PROJECT)), ok(client(server).projects()))
     }
 
     @Pact(consumer = CONSUMER)
     fun listProjectWork(builder: PactDslWithProvider): V4Pact = builder
-        .given("an epic with features and tasks", mapOf("projectId" to PROJECT_ID, "qualifiedId" to EPIC))
+        // The one state with work that hands out its project's slug: "an epic with features and tasks" has the id alone.
+        .given("a refinement room named by its work item", mapOf("slug" to PROJECT, "qualifiedId" to EPIC))
         .uponReceiving("the work in progress: listProjectWork")
         .method("GET")
-        .pathFromProviderState("/projects/api/projects/\${projectId}/work", "/projects/api/projects/$PROJECT_ID/work")
+        .pathFromProviderState("/projects/api/projects/\${slug}/work", "/projects/api/projects/$PROJECT/work")
         .matchQuery("active", "true", "true")
         .willRespondWith()
         .status(200)
         .matchHeader("Content-Type", "application/json.*", "application/json")
-        // `parent` and `blocked` are null on some of the entries, so they are not bound.
+        // `parentQualifiedId` and `blocked` are null on some of the entries, so they are not bound.
         .body(
             PactDslJsonBody()
                 .minArrayLike("entities", 1)
-                .uuid("id", ID)
                 .stringType("qualifiedId", EPIC)
-                .stringType("title", "Nested epic")
-                .stringType("archetype", "EPIC")
-                .stringType("status", "READY_FOR_DEV")
+                .stringType("title", "Export invoices as CSV")
+                .stringType("archetype", "TICKET")
+                .stringType("status", "REPORTED")
                 .integerType("priority", 0)
                 .integerType("unmetNeeds", 0)
                 .closeObject()!!
@@ -111,15 +104,15 @@ class WorkPactTest {
 
     @Test
     @PactTestFor(pactMethod = "listProjectWork")
-    fun `the board shows the work that is ready`(server: MockServer) = runBlocking {
-        val rows = WorkBoard.rows(ok(client(server).active(PROJECT_ID)), WorkFilter.READY)
+    fun `the board shows the work that is reported`(server: MockServer) = runBlocking {
+        val rows = WorkBoard.rows(ok(client(server).active(PROJECT)), WorkFilter.REPORTED)
 
         assertEquals(listOf(EPIC), rows.map { it.entry.qualifiedId })
     }
 
     @Pact(consumer = CONSUMER)
     fun getWork(builder: PactDslWithProvider): V4Pact = builder
-        .given("a ticket that needs another", mapOf("projectId" to PROJECT_ID, "qualifiedId" to TICKET))
+        .given("a ticket that needs another", mapOf("qualifiedId" to TICKET))
         .uponReceiving("one work item: getWork")
         .method("GET")
         .pathFromProviderState("/projects/api/work/\${qualifiedId}", "/projects/api/work/$TICKET")
@@ -157,7 +150,6 @@ class WorkPactTest {
 
     private fun comment(entry: PactDslJsonBody, body: String) = entry
         .`object`("comment")
-        .uuid("id", "00000000-0000-4000-8000-000000000004")
         .stringType("author", "dev")
         .stringType("body", body)
         .stringType("createdAt", "2026-01-01T00:00:00Z")

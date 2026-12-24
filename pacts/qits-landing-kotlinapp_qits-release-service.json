@@ -22,18 +22,14 @@
         ]
       },
       "description": "one release request: getProjectReleaseRequest",
-      "key": "cb996e04",
+      "key": "b81efea4",
       "pending": false,
       "providerStates": [
         {
           "name": "a folded release request with two branches",
           "params": {
-            "branch": "ticket/qits-12",
             "mergedSha": "0000000000000000000000000000000000000001",
-            "projectId": "00000000-0000-4000-8000-000000000001",
-            "qualifiedId": "csa-rr-1",
-            "repoId": "00000000-0000-4000-8000-000000000002",
-            "requestId": "00000000-0000-4000-8000-000000000011"
+            "qualifiedId": "csa-rr-1"
           }
         }
       ],
@@ -41,22 +37,20 @@
         "generators": {
           "path": {
             "dataType": "STRING",
-            "expression": "/release/api/projects/${projectId}/release-requests/${qualifiedId}",
+            "expression": "/release/api/projects/contract/release-requests/${qualifiedId}",
             "type": "ProviderState"
           }
         },
         "method": "GET",
-        "path": "/release/api/projects/00000000-0000-4000-8000-000000000001/release-requests/csa-rr-1"
+        "path": "/release/api/projects/contract/release-requests/csa-rr-1"
       },
       "response": {
         "body": {
           "content": {
             "request": {
               "approvalRequired": false,
-              "id": "00000000-0000-4000-8000-000000000011",
               "mergedSha": "0000000000000000000000000000000000000001",
               "qualifiedId": "csa-rr-1",
-              "repoId": "00000000-0000-4000-8000-000000000002",
               "repoName": "contract-suite-app",
               "sources": [
                 {
@@ -93,15 +87,6 @@
                 }
               ]
             },
-            "$.request.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-                }
-              ]
-            },
             "$.request.mergedSha": {
               "combine": "AND",
               "matchers": [
@@ -115,15 +100,6 @@
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.request.repoId": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
                 }
               ]
             },
@@ -197,18 +173,14 @@
         ]
       },
       "description": "what a release request changes: listReleaseRequestChanges",
-      "key": "5c69c4c8",
+      "key": "48ef5568",
       "pending": false,
       "providerStates": [
         {
           "name": "a folded release request with two branches",
           "params": {
-            "branch": "ticket/qits-12",
             "mergedSha": "0000000000000000000000000000000000000001",
-            "projectId": "00000000-0000-4000-8000-000000000001",
-            "qualifiedId": "csa-rr-1",
-            "repoId": "00000000-0000-4000-8000-000000000002",
-            "requestId": "00000000-0000-4000-8000-000000000011"
+            "qualifiedId": "csa-rr-1"
           }
         }
       ],
@@ -216,12 +188,30 @@
         "generators": {
           "path": {
             "dataType": "STRING",
-            "expression": "/release/api/repositories/${repoId}/release-requests/${requestId}/changes",
+            "expression": "/release/api/repositories/-/release-requests/${qualifiedId}/changes",
             "type": "ProviderState"
           }
         },
+        "matchingRules": {
+          "query": {
+            "project": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "contract"
+                }
+              ]
+            }
+          }
+        },
         "method": "GET",
-        "path": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/changes"
+        "path": "/release/api/repositories/-/release-requests/csa-rr-1/changes",
+        "query": {
+          "project": [
+            "contract"
+          ]
+        }
       },
       "response": {
         "body": {
@@ -332,29 +322,16 @@
         ]
       },
       "description": "the open requests: listProjectReleaseRequests",
-      "key": "d455c6f1",
+      "key": "2bf8441e",
       "pending": false,
       "providerStates": [
         {
-          "name": "a project with steps running, next and waiting",
-          "params": {
-            "projectId": "00000000-0000-4000-8000-000000000001",
-            "repoId": "00000000-0000-4000-8000-000000000002",
-            "requestId": "00000000-0000-4000-8000-000000000011",
-            "stepRunId": "322"
-          }
+          "name": "a project with steps running, next and waiting"
         }
       ],
       "request": {
-        "generators": {
-          "path": {
-            "dataType": "STRING",
-            "expression": "/release/api/projects/${projectId}/release-requests",
-            "type": "ProviderState"
-          }
-        },
         "method": "GET",
-        "path": "/release/api/projects/00000000-0000-4000-8000-000000000001/release-requests"
+        "path": "/release/api/projects/contract/release-requests"
       },
       "response": {
         "body": {
@@ -362,9 +339,7 @@
             "requests": [
               {
                 "approvalRequired": false,
-                "id": "00000000-0000-4000-8000-000000000011",
                 "qualifiedId": "csa-rr-1",
-                "repoId": "00000000-0000-4000-8000-000000000002",
                 "repoName": "contract-suite-app",
                 "sources": [
                   {
@@ -402,29 +377,11 @@
                 }
               ]
             },
-            "$.requests[*].id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-                }
-              ]
-            },
             "$.requests[*].qualifiedId": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.requests[*].repoId": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
                 }
               ]
             },
@@ -498,16 +455,14 @@
         ]
       },
       "description": "approve the fold on show: approveReleaseRequest",
-      "key": "1d864bc2",
+      "key": "16f029af",
       "pending": false,
       "providerStates": [
         {
           "name": "a release request waiting for approval by a person",
           "params": {
             "mergedSha": "0000000000000000000000000000000000000001",
-            "projectId": "00000000-0000-4000-8000-000000000001",
-            "repoId": "00000000-0000-4000-8000-000000000002",
-            "requestId": "00000000-0000-4000-8000-000000000011"
+            "qualifiedId": "csa-rr-1"
           }
         }
       ],
@@ -529,7 +484,7 @@
           },
           "path": {
             "dataType": "STRING",
-            "expression": "/release/api/repositories/${repoId}/release-requests/${requestId}/approve",
+            "expression": "/release/api/repositories/-/release-requests/${qualifiedId}/approve",
             "type": "ProviderState"
           }
         },
@@ -559,10 +514,26 @@
                 }
               ]
             }
+          },
+          "query": {
+            "project": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "contract"
+                }
+              ]
+            }
           }
         },
         "method": "POST",
-        "path": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/approve"
+        "path": "/release/api/repositories/-/release-requests/csa-rr-1/approve",
+        "query": {
+          "project": [
+            "contract"
+          ]
+        }
       },
       "response": {
         "body": {
@@ -577,9 +548,7 @@
                 }
               ],
               "approvalState": "APPROVED",
-              "id": "00000000-0000-4000-8000-000000000011",
               "qualifiedId": "csa-rr-1",
-              "repoId": "00000000-0000-4000-8000-000000000002",
               "repoName": "contract-suite-app",
               "sources": [
                 {
@@ -640,29 +609,11 @@
                 }
               ]
             },
-            "$.request.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-                }
-              ]
-            },
             "$.request.qualifiedId": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.request.repoId": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
                 }
               ]
             },
@@ -736,16 +687,14 @@
         ]
       },
       "description": "what the person may approve: getReleaseRequestApprovalEligibility",
-      "key": "e3a92f74",
+      "key": "dd130d61",
       "pending": false,
       "providerStates": [
         {
           "name": "a release request waiting for approval by a person",
           "params": {
             "mergedSha": "0000000000000000000000000000000000000001",
-            "projectId": "00000000-0000-4000-8000-000000000001",
-            "repoId": "00000000-0000-4000-8000-000000000002",
-            "requestId": "00000000-0000-4000-8000-000000000011"
+            "qualifiedId": "csa-rr-1"
           }
         }
       ],
@@ -753,12 +702,30 @@
         "generators": {
           "path": {
             "dataType": "STRING",
-            "expression": "/release/api/repositories/${repoId}/release-requests/${requestId}/approval-eligibility",
+            "expression": "/release/api/repositories/-/release-requests/${qualifiedId}/approval-eligibility",
             "type": "ProviderState"
           }
         },
+        "matchingRules": {
+          "query": {
+            "project": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "contract"
+                }
+              ]
+            }
+          }
+        },
         "method": "GET",
-        "path": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/approval-eligibility"
+        "path": "/release/api/repositories/-/release-requests/csa-rr-1/approval-eligibility",
+        "query": {
+          "project": [
+            "contract"
+          ]
+        }
       },
       "response": {
         "body": {

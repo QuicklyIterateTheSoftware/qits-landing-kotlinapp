@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test
 
 class WorkBoardTest {
     private fun entry(number: Int, archetype: String, status: String?, parent: Int? = null, priority: Int = 0) =
-        WorkEntry("id-$number", "demo-$number", "Item $number", archetype, status, parent?.let { "id-$it" }, priority)
+        WorkEntry("demo-$number", "Item $number", archetype, status, parent?.let { "demo-$it" }, priority)
 
     private fun shown(vararg entries: WorkEntry, filter: WorkFilter = WorkFilter.IN_PROGRESS) =
         WorkBoard.rows(entries.toList(), filter).map { "${"  ".repeat(it.depth)}${it.entry.qualifiedId}${if (it.context) " (context)" else ""}" }

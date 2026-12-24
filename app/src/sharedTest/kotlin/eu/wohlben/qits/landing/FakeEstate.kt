@@ -39,8 +39,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  * stands where the tunnel core's does. The app's own client goes through it, as on a phone: the real
  * [TunnelController] and [TunnelHttp], CONNECT to `<app>.qits.example.test`, TLS, and the session's
  * bearer. The answers have the shape of the providers' golden masters. No tunnel is brought up.
+ * It answers by readable ids alone: a call that names anything by a technical id is a 404.
+ * [storedSlug]: the project the phone remembers from before.
  */
-class FakeEstate(directory: File) : AutoCloseable {
+class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
     /** A call as a service saw it. */
     data class Call(val method: String, val host: String, val path: String, val query: String?, val bearer: String?, val body: String)
 
@@ -55,6 +57,10 @@ class FakeEstate(directory: File) : AutoCloseable {
 
     @Volatile
     var approved = false
+
+    /** Whether the answers of qits-projects and qits-release carry their technical ids beside the readable ones. */
+    @Volatile
+    var technicalIds = true
 
     /** What network-access says of the phone's peer. */
     @Volatile
@@ -93,7 +99,7 @@ class FakeEstate(directory: File) : AutoCloseable {
     private val authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
 
     val choice = object : PaneChoices {
-        override var slug: String? = null
+        override var slug: String? = storedSlug
         override var workFilter = WorkFilter.IN_PROGRESS
     }
     val panes = Panes(
@@ -135,7 +141,8 @@ class FakeEstate(directory: File) : AutoCloseable {
             body = request.body?.utf8().orEmpty(),
         )
         calls += call
-        val (code, body) = overrides["${call.method} ${call.path}"] ?: answer(call)
+        val (code, answered) = overrides["${call.method} ${call.path}"] ?: answer(call)
+        val body = if (technicalIds) answered else answered.replace(TECHNICAL_ID, "")
         return MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build()
     }
 
@@ -144,13 +151,15 @@ class FakeEstate(directory: File) : AutoCloseable {
             return 200 to """{"access_token":"access-1","token_type":"Bearer","expires_in":900,"refresh_token":"refresh-2"}"""
         }
         if (call.bearer != "Bearer access-1") return 401 to """{"message":"Not Authorized"}"""
+        // A door of a request is told the project the names are of.
+        if (call.path.startsWith(DOORS) && call.query != "project=demo") return 404 to """{"message":"no project: ${call.query}"}"""
         return when ("${call.host.substringBefore('.')} ${call.method} ${call.path}") {
             "network-access GET $PEER" -> 200 to Fixtures.peer(peerStatus)
             "network-access GET $PEER/tunnel" -> 200 to Fixtures.tunnel()
             "projects GET $PROJECTS" -> 200 to """{"entries":[{"project":{"id":"p-1","name":"Demo","slug":"demo"}},
                 {"project":{"id":"p-2","name":"Other","slug":"other"}}]}"""
-            "projects GET $PROJECTS/p-1/work" -> 200 to WORK
-            "projects GET $PROJECTS/p-2/work" -> 200 to """{"entities":[]}"""
+            "projects GET $PROJECTS/demo/work" -> 200 to WORK
+            "projects GET $PROJECTS/other/work" -> 200 to """{"entities":[]}"""
             "projects GET $ITEM" -> 200 to TICKET
             "projects GET $ITEM/comments" -> 200 to """{"entries":[${comments.joinToString(",") { """{"comment":$it}""" }}]}"""
             "projects POST $ITEM/comments" -> {
@@ -198,19 +207,23 @@ class FakeEstate(directory: File) : AutoCloseable {
         const val MOVED_FOLD = "2222222222222222222222222222222222222222"
         const val PROJECTS = "/projects/api/projects"
         const val ITEM = "/projects/api/work/demo-4"
-        const val REQUESTS = "/release/api/projects/p-1/release-requests"
-        const val REQUEST = "/release/api/repositories/r-1/release-requests/demo-rr-2-id"
+        const val REQUESTS = "/release/api/projects/demo/release-requests"
+        private const val DOORS = "/release/api/repositories/"
+        const val REQUEST = "${DOORS}-/release-requests/demo-rr-2"
 
         /** The request without an approval gate. */
-        const val UNGATED = "/release/api/repositories/r-1/release-requests/demo-rr-1-id"
+        const val UNGATED = "${DOORS}-/release-requests/demo-rr-1"
+
+        /** A member of an answer that is a technical id; a requirement's id is a readable one. */
+        private val TECHNICAL_ID = Regex(""""(id|repoId|parent)":(null|"(?!manual-review)[^"]*"),""")
 
         const val PEER = "/network-access/api/peers/${Fixtures.PEER_ID}"
 
         const val WORK = """{"entities":[
-            {"id":"e","qualifiedId":"demo-1","title":"Exports","archetype":"EPIC","status":"IMPLEMENTING","parent":null,"priority":0,"blocked":false,"unmetNeeds":0},
-            {"id":"f","qualifiedId":"demo-2","title":"CSV export","archetype":"FEATURE","status":"READY_FOR_DEV","parent":"e","priority":0,"blocked":null,"unmetNeeds":0},
-            {"id":"t","qualifiedId":"demo-4","title":"An empty range answers 500","archetype":"TICKET","status":"VERIFYING","parent":null,"priority":0,"blocked":false,"unmetNeeds":1},
-            {"id":"r","qualifiedId":"demo-5","title":"Only reported","archetype":"TICKET","status":"REPORTED","parent":null,"priority":0,"blocked":false,"unmetNeeds":0}]}"""
+            {"id":"e","qualifiedId":"demo-1","title":"Exports","archetype":"EPIC","status":"IMPLEMENTING","parent":null,"parentQualifiedId":null,"priority":0,"blocked":false,"unmetNeeds":0},
+            {"id":"f","qualifiedId":"demo-2","title":"CSV export","archetype":"FEATURE","status":"READY_FOR_DEV","parent":"e","parentQualifiedId":"demo-1","priority":0,"blocked":null,"unmetNeeds":0},
+            {"id":"t","qualifiedId":"demo-4","title":"An empty range answers 500","archetype":"TICKET","status":"VERIFYING","parent":null,"parentQualifiedId":null,"priority":0,"blocked":false,"unmetNeeds":1},
+            {"id":"r","qualifiedId":"demo-5","title":"Only reported","archetype":"TICKET","status":"REPORTED","parent":null,"parentQualifiedId":null,"priority":0,"blocked":false,"unmetNeeds":0}]}"""
         private const val TICKET = """{"id":"t","qualifiedId":"demo-4","title":"An empty range answers 500","archetype":"TICKET","status":"VERIFYING",
             "description":null,"impetus":"Ranges without an invoice fail.","assignee":"dev","blocked":false,
             "acceptanceCriteria":["An empty range is an empty file."],

@@ -237,7 +237,7 @@ class PanesOnDeviceTest {
 
     @Test
     fun comingBackToTheAppReadsTheVisiblePaneAgain() {
-        val work = "GET ${FakeEstate.PROJECTS}/p-1/work"
+        val work = "GET ${FakeEstate.PROJECTS}/demo/work"
         showPanes()
         awaitText("An empty range answers 500")
         val before = estate.count(work)

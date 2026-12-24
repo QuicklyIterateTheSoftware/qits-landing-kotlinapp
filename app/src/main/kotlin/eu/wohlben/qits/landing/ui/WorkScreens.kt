@@ -52,7 +52,7 @@ fun WorkScreen(panes: Panes, picker: @Composable () -> Unit, onRetry: () -> Unit
             val rows = remember(entries, filter) { WorkBoard.rows(entries, filter) }
             if (rows.isEmpty()) EmptyNote(stringResource(R.string.work_none, stringResource(filter.label)))
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(rows, key = { it.entry.id }) { row -> WorkLine(row, onOpen) }
+                items(rows, key = { it.entry.qualifiedId }) { row -> WorkLine(row, onOpen) }
             }
         }
     }
@@ -122,7 +122,7 @@ fun WorkItemScreen(panes: Panes, qualifiedId: String, onBack: () -> Unit) {
                 item(key = "facts") { ItemFacts(detail) }
                 item(key = "comments") { SectionTitle(stringResource(R.string.comments_title)) }
                 if (detail.comments.isEmpty()) item(key = "none") { Quiet(stringResource(R.string.comments_none)) }
-                items(detail.comments, key = { it.id }) { CommentCard(it) }
+                items(detail.comments) { CommentCard(it) }
                 item(key = "compose") {
                     CommentBox(qualifiedId, commenting, onSend = { panes.comment(qualifiedId, it) }, onSeen = panes::commentSeen)
                 }

@@ -32,19 +32,17 @@ import org.junit.jupiter.api.extension.ExtendWith
 class ReleasePactTest {
     companion object {
         const val PROVIDER = "qits-release-service"
-        const val PROJECT_ID = "00000000-0000-4000-8000-000000000001"
-        const val REPO_ID = "00000000-0000-4000-8000-000000000002"
-        const val REQUEST_ID = "00000000-0000-4000-8000-000000000011"
+
+        /** The slug of the recorded project: the same in every state, so no state's parameter names it. */
+        const val PROJECT = "contract"
         const val FOLD = "0000000000000000000000000000000000000001"
         const val REF = "csa-rr-1"
-        const val DOOR = "/release/api/repositories/$REPO_ID/release-requests/$REQUEST_ID"
-        const val DOOR_EXPRESSION = "/release/api/repositories/\${repoId}/release-requests/\${requestId}"
+        const val DOOR = "/release/api/repositories/-/release-requests/$REF"
+        const val DOOR_EXPRESSION = "/release/api/repositories/-/release-requests/\${qualifiedId}"
         const val TWO_BRANCHES = "a folded release request with two branches"
         const val WAITING = "a release request waiting for approval by a person"
-        val IDS = mapOf("mergedSha" to FOLD, "projectId" to PROJECT_ID, "repoId" to REPO_ID, "requestId" to REQUEST_ID)
-        val FOLDED = IDS + mapOf("branch" to "ticket/qits-12", "qualifiedId" to REF)
+        val FOLDED = mapOf("mergedSha" to FOLD, "qualifiedId" to REF)
         val OPENED = mapOf("kind" to "route", "route" to "releases/{qualifiedId}")
-        val REQUEST = ReleaseRequest(REQUEST_ID, REPO_ID, "contract-suite-app", REF, "FOLDED", mergedSha = FOLD)
     }
 
     private fun client(server: MockServer) = ReleaseClient(EstateApi(OkHttpClient(), "${server.getUrl()}/".toHttpUrl()))
@@ -56,8 +54,6 @@ class ReleasePactTest {
 
     /** The fields of a request every state answers. */
     private fun request(body: PactDslJsonBody, state: String): PactDslJsonBody = body
-        .uuid("id", REQUEST_ID)
-        .uuid("repoId", REPO_ID)
         .stringType("repoName", "contract-suite-app")
         .stringType("qualifiedId", REF)
         .stringType("state", state)
@@ -68,13 +64,10 @@ class ReleasePactTest {
 
     @Pact(consumer = CONSUMER)
     fun listProjectReleaseRequests(builder: PactDslWithProvider): V4Pact = builder
-        .given(
-            "a project with steps running, next and waiting",
-            mapOf("projectId" to PROJECT_ID, "repoId" to REPO_ID, "requestId" to REQUEST_ID, "stepRunId" to "322"),
-        )
+        .given("a project with steps running, next and waiting")
         .uponReceiving("the open requests: listProjectReleaseRequests")
         .method("GET")
-        .pathFromProviderState("/release/api/projects/\${projectId}/release-requests", "/release/api/projects/$PROJECT_ID/release-requests")
+        .path("/release/api/projects/$PROJECT/release-requests")
         .willRespondWith()
         .status(200)
         .matchHeader("Content-Type", "application/json.*", "application/json")
@@ -91,7 +84,7 @@ class ReleasePactTest {
     @Test
     @PactTestFor(pactMethod = "listProjectReleaseRequests")
     fun `an open request is listed, with or without an approval gate`(server: MockServer) = runBlocking {
-        val listed = ok(client(server).open(PROJECT_ID))
+        val listed = ok(client(server).open(PROJECT))
 
         assertEquals(listOf(REF), listed.map { it.qualifiedId })
         assertEquals(false, listed.single().awaitsApproval)
@@ -103,8 +96,8 @@ class ReleasePactTest {
         .uponReceiving("one release request: getProjectReleaseRequest")
         .method("GET")
         .pathFromProviderState(
-            "/release/api/projects/\${projectId}/release-requests/\${qualifiedId}",
-            "/release/api/projects/$PROJECT_ID/release-requests/$REF",
+            "/release/api/projects/$PROJECT/release-requests/\${qualifiedId}",
+            "/release/api/projects/$PROJECT/release-requests/$REF",
         )
         .willRespondWith()
         .status(200)
@@ -121,7 +114,7 @@ class ReleasePactTest {
     @Test
     @PactTestFor(pactMethod = "getProjectReleaseRequest")
     fun `a request is read with its fold`(server: MockServer) = runBlocking {
-        assertEquals(FOLD, ok(client(server).request(PROJECT_ID, REF)).mergedSha)
+        assertEquals(FOLD, ok(client(server).request(PROJECT, REF)).mergedSha)
     }
 
     @Pact(consumer = CONSUMER)
@@ -130,6 +123,7 @@ class ReleasePactTest {
         .uponReceiving("what a release request changes: listReleaseRequestChanges")
         .method("GET")
         .pathFromProviderState("$DOOR_EXPRESSION/changes", "$DOOR/changes")
+        .matchQuery("project", PROJECT, PROJECT)
         .willRespondWith()
         .status(200)
         .matchHeader("Content-Type", "application/json.*", "application/json")
@@ -151,16 +145,17 @@ class ReleasePactTest {
     fun `the changes name their fold and files`(server: MockServer) = runBlocking {
         assertEquals(
             ReleaseChanges(FOLD, listOf(ChangedFile("ticket-qits-12.txt", changeType = "ADDED"))),
-            ok(client(server).changes(REQUEST)),
+            ok(client(server).changes(PROJECT, REF)),
         )
     }
 
     @Pact(consumer = CONSUMER)
     fun getReleaseRequestApprovalEligibility(builder: PactDslWithProvider): V4Pact = builder
-        .given(WAITING, IDS)
+        .given(WAITING, FOLDED)
         .uponReceiving("what the person may approve: getReleaseRequestApprovalEligibility")
         .method("GET")
         .pathFromProviderState("$DOOR_EXPRESSION/approval-eligibility", "$DOOR/approval-eligibility")
+        .matchQuery("project", PROJECT, PROJECT)
         .willRespondWith()
         .status(200)
         .matchHeader("Content-Type", "application/json.*", "application/json")
@@ -176,15 +171,16 @@ class ReleasePactTest {
     @Test
     @PactTestFor(pactMethod = "getReleaseRequestApprovalEligibility")
     fun `the person may satisfy the review`(server: MockServer) = runBlocking {
-        assertEquals(setOf("manual-review"), ok(client(server).eligible(REQUEST)))
+        assertEquals(setOf("manual-review"), ok(client(server).eligible(PROJECT, REF)))
     }
 
     @Pact(consumer = CONSUMER)
     fun approveReleaseRequest(builder: PactDslWithProvider): V4Pact = builder
-        .given(WAITING, IDS)
+        .given(WAITING, FOLDED)
         .uponReceiving("approve the fold on show: approveReleaseRequest")
         .method("POST")
         .pathFromProviderState("$DOOR_EXPRESSION/approve", "$DOOR/approve")
+        .matchQuery("project", PROJECT, PROJECT)
         .matchHeader("Content-Type", "application/json.*", "application/json")
         .body(PactDslJsonBody().valueFromProviderState("mergedSha", "\${mergedSha}", FOLD))
         .willRespondWith()
@@ -208,7 +204,7 @@ class ReleasePactTest {
     @Test
     @PactTestFor(pactMethod = "approveReleaseRequest")
     fun `an approval answers the approved request`(server: MockServer) = runBlocking {
-        val approved = ok(client(server).approve(REQUEST, FOLD))
+        val approved = ok(client(server).approve(PROJECT, REF, FOLD))
 
         assertEquals("APPROVED", approved.approvalState)
         assertEquals(false, approved.awaitsApproval)

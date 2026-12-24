@@ -10,17 +10,16 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 @Serializable
-data class Project(val id: String, val name: String, val slug: String)
+data class Project(val name: String, val slug: String)
 
-/** One work item in the project's list, without its texts. [parent] is the parent's id. */
+/** One work item in the project's list, without its texts. */
 @Serializable
 data class WorkEntry(
-    val id: String,
     val qualifiedId: String,
     val title: String,
     val archetype: String,
     val status: String? = null,
-    val parent: String? = null,
+    val parentQualifiedId: String? = null,
     val priority: Int = 0,
     val blocked: Boolean = false,
     val unmetNeeds: Int = 0,
@@ -47,7 +46,6 @@ data class WorkItem(
 /** One comment. [authorAgentOf] is the item whose agent wrote it, null for a person's. */
 @Serializable
 data class WorkComment(
-    val id: String,
     val author: String? = null,
     val authorAgentOf: String? = null,
     val body: String = "",
@@ -57,16 +55,17 @@ data class WorkComment(
 /**
  * qits-projects' reads and the one write of the Work pane, the same operations as qits-landing-app's
  * project picker, `work/in-progress` and `work/detail/:id`: `listProjects`, `listProjectWork`,
- * `getWork`, `listWorkComments` and `addWorkComment`.
+ * `getWork`, `listWorkComments` and `addWorkComment`. A project is named by its slug, an item by its
+ * qualified id.
  */
 class WorkClient(private val api: EstateApi) {
     suspend fun projects(): ApiResult<List<Project>> =
         api.get(api.url("projects/api/projects"), ProjectList.serializer()).map { list -> list.entries.map { it.project } }
 
     /** The project's items that are not VERIFIED, DONE or DROPPED: the whole tree is some 6 MB. */
-    suspend fun active(projectId: String): ApiResult<List<WorkEntry>> =
+    suspend fun active(project: String): ApiResult<List<WorkEntry>> =
         api.get(
-            api.url("projects/api/projects", projectId, "work", query = mapOf("active" to "true")),
+            api.url("projects/api/projects", project, "work", query = mapOf("active" to "true")),
             WorkList.serializer(),
         ).map { it.entities }
 

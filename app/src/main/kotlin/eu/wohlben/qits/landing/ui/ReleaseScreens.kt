@@ -41,7 +41,7 @@ fun ReleasesScreen(panes: Panes, picker: @Composable () -> Unit, onRetry: () -> 
         LoadedPane(requests, onRetry) { open ->
             if (open.isEmpty()) EmptyNote(stringResource(R.string.releases_none))
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(open, key = { it.id }) { RequestLine(it, onOpen) }
+                items(open, key = { it.qualifiedId }) { RequestLine(it, onOpen) }
             }
         }
     }
@@ -57,7 +57,7 @@ private fun RequestLine(request: ReleaseRequest, onOpen: (String) -> Unit) {
     ) {
         Column {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Text(text = request.repoName, style = MaterialTheme.typography.titleSmall)
+                Text(text = request.title, style = MaterialTheme.typography.titleSmall)
                 Text(text = carried(request), style = MaterialTheme.typography.bodyMedium)
                 if (request.awaitsApproval) {
                     Text(text = stringResource(R.string.release_awaits), style = MaterialTheme.typography.labelLarge)
@@ -114,13 +114,13 @@ fun ReleaseRequestScreen(panes: Panes, key: RequestKey, onBack: () -> Unit) {
     confirming?.let { (request, sha) ->
         AlertDialog(
             onDismissRequest = { confirming = null },
-            title = { Text(stringResource(R.string.approve_confirm_title, request.repoName)) },
+            title = { Text(stringResource(R.string.approve_confirm_title, request.title)) },
             text = { Text(stringResource(R.string.approve_confirm_text, request.qualifiedId, sha.take(SHORT_SHA))) },
             confirmButton = {
                 Button(
                     onClick = {
                         confirming = null
-                        panes.approve(key, request, sha)
+                        panes.approve(key, sha)
                     },
                 ) { Text(stringResource(R.string.approve_confirm)) }
             },

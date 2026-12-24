@@ -1,5 +1,6 @@
 package eu.wohlben.qits.landing
 
+import android.content.SharedPreferences
 import eu.wohlben.qits.landing.auth.AuthSession
 import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SessionStore
@@ -7,6 +8,8 @@ import eu.wohlben.qits.landing.auth.TokenClient
 import eu.wohlben.qits.landing.enroll.EnrollmentStore
 import eu.wohlben.qits.landing.enroll.KeyWrapper
 import eu.wohlben.qits.landing.enroll.Sealed
+import eu.wohlben.qits.landing.panes.StoredPaneChoices
+import eu.wohlben.qits.landing.work.WorkFilter
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -17,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.lang.reflect.Proxy
 
 /**
  * The update test from the previous release. The files under `previous-release/<version>/` are
@@ -103,5 +107,20 @@ class UpdateFromPreviousReleaseTest {
             "grant_type=refresh_token&client_id=qits-android&refresh_token=refresh-from-previous-release",
             server.takeRequest().body!!.utf8(),
         )
+    }
+
+    @Test
+    fun `from the release that remembered the choices, the project and the filter stay chosen`() {
+        // What release 2026.1224 and before wrote to the preferences `panes`: the project's slug, never its id.
+        val stored = mapOf("project" to "other", "work-filter" to "READY")
+        val preferences = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SharedPreferences::class.java)) { _, method, args ->
+            check(method.name == "getString") { "only read: ${method.name}" }
+            stored[args[0]] ?: args[1]
+        } as SharedPreferences
+
+        val choices = StoredPaneChoices(preferences)
+
+        assertEquals("other", choices.slug)
+        assertEquals(WorkFilter.READY, choices.workFilter)
     }
 }
