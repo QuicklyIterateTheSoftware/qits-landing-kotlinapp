@@ -26,12 +26,17 @@ class RedeemClientTest {
     @AfterEach
     fun tearDown() = server.close()
 
-    private suspend fun redeem(code: Int, body: String, headers: Map<String, String> = emptyMap()): RedeemResult {
+    private suspend fun redeem(
+        code: Int,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+        token: String = Fixtures.TOKEN,
+    ): RedeemResult {
         server.enqueue(
             MockResponse.Builder().code(code).body(body).apply { headers.forEach { (k, v) -> addHeader(k, v) } }.build(),
         )
         return RedeemClient(ApkStore.directClient(OkHttpClient()), server.url("/onboarding/redeem"))
-            .redeem(Fixtures.TOKEN, Fixtures.PUBLIC_KEY, "pixel-8")
+            .redeem(token, Fixtures.PUBLIC_KEY, "pixel-8")
     }
 
     @Test
@@ -59,6 +64,25 @@ class RedeemClientTest {
         assertEquals(Fixtures.PUBLIC_KEY, sent["publicKey"]!!.jsonPrimitive.content)
         assertEquals("pixel-8", sent["name"]!!.jsonPrimitive.content)
         assertEquals("qits-app", sent["client"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a token with a download key sends it as Qits-Key, and the whole token in the body`() = runTest {
+        redeem(201, Fixtures.REDEEMED, token = Fixtures.KEYED_TOKEN)
+
+        val request = server.takeRequest()
+        assertEquals(Fixtures.KEY, request.headers["Qits-Key"])
+        assertNull(request.headers["Authorization"])
+        assertNull(request.url.queryParameter("k"))
+        val sent = Json.parseToJsonElement(request.body!!.utf8()).jsonObject
+        assertEquals(Fixtures.KEYED_TOKEN, sent["token"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a token from before download keys sends no Qits-Key`() = runTest {
+        redeem(201, Fixtures.REDEEMED)
+
+        assertNull(server.takeRequest().headers["Qits-Key"])
     }
 
     @Test

@@ -1,9 +1,10 @@
 package eu.wohlben.qits.landing.enroll
 
 /**
- * What the person pasted or scanned: a qits-onboarding token, either bare
- * (`qits_onb_d_<43 base64url chars>`) or inside the redeem page's link, the QR the landing page shows,
- * `https://public.qits.<domain>/onboarding/#t=<token>`. Only a DEVICE token (`_d_`) enrolls the app.
+ * What the person pasted or scanned: a qits-onboarding token, either bare or inside the redeem page's
+ * link, the QR the landing page shows, `https://public.qits.<domain>/onboarding/?k=<key>#t=<token>`
+ * (before qits-5197 `…/onboarding/#t=<token>`). A token is `qits_onb_<kind>_<key>~<secret>` and, from
+ * before qits-5197, `qits_onb_<kind>_<secret>` without a key. Only a DEVICE token (`_d_`) enrolls the app.
  */
 sealed interface TokenInput {
     /** A device token, ready to redeem. Never log it. */
@@ -32,8 +33,12 @@ enum class TokenKind(val letter: Char, val label: String) {
 object EnrollmentToken {
     private const val PREFIX = "qits_onb_"
 
-    /** The whole token: the prefix, the kind letter and 43 characters of unpadded base64url (32 bytes). */
-    private val TOKEN_FORM = Regex("^qits_onb_([pdwt])_[A-Za-z0-9_-]{43}$")
+    /**
+     * The whole token: the prefix, the kind letter, the download key and `~` when it has one, and 43
+     * characters of unpadded base64url (32 bytes). The key is `qk1.<kid>.<payload>.<sig>`, 135
+     * characters (qits-5197).
+     */
+    private val TOKEN_FORM = Regex("^qits_onb_([pdwt])_(?:(qk1\\.[A-Za-z0-9_-]{11}\\.[A-Za-z0-9_-]{32}\\.[A-Za-z0-9_-]{86})~)?[A-Za-z0-9_-]{43}$")
 
     /**
      * Reads [input]: a bare token, or a link whose fragment carries `t=<token>` (the redeem page's
@@ -48,7 +53,17 @@ object EnrollmentToken {
         return if (kind == TokenKind.DEVICE) TokenInput.Device(candidate) else TokenInput.WrongKind(kind)
     }
 
-    /** The `t` parameter of a link's fragment (`…/onboarding/#t=<token>`), or null. */
+    /**
+     * The download key [token] carries (the part between `qits_onb_<kind>_` and `~`), or null for a
+     * token from before qits-5197, which has none. The public host lets a request through only with
+     * it (`Qits-Key`). The key alone joins nothing; it is no secret, but it is not logged either.
+     */
+    fun downloadKey(token: String): String? = TOKEN_FORM.matchEntire(token)?.groups?.get(2)?.value
+
+    /**
+     * The `t` parameter of a link's fragment (`…/onboarding/?k=<key>#t=<token>`), or null. The
+     * token carries its key, so the link's `k` is not read.
+     */
     private fun fromLink(text: String): String? {
         if (!text.startsWith("https://") && !text.startsWith("http://")) return null
         val fragment = text.substringAfter('#', missingDelimiterValue = "").takeIf { it.isNotEmpty() } ?: return null

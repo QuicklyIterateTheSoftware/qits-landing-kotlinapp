@@ -2,6 +2,7 @@ package eu.wohlben.qits.landing.enroll
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -20,6 +21,45 @@ class EnrollmentTokenTest {
     fun `the redeem page's link gives its token from the fragment`() {
         assertEquals(TokenInput.Device(device), EnrollmentToken.parse("https://public.qits.wohlben.eu/onboarding/#t=$device"))
         assertEquals(TokenInput.Device(device), EnrollmentToken.parse("https://public.qits.wohlben.eu/onboarding/#x=1&t=$device"))
+    }
+
+    @Test
+    fun `a token with its download key is accepted, bare and in both links`() {
+        val keyed = Fixtures.KEYED_TOKEN
+        assertEquals(190, keyed.length)
+        assertEquals(TokenInput.Device(keyed), EnrollmentToken.parse(keyed))
+        assertEquals(TokenInput.Device(keyed), EnrollmentToken.parse("https://public.qits.wohlben.eu/onboarding/#t=$keyed"))
+        assertEquals(
+            TokenInput.Device(keyed),
+            EnrollmentToken.parse("https://public.qits.wohlben.eu/onboarding/?k=${Fixtures.KEY}#t=$keyed"),
+        )
+        assertEquals(
+            TokenInput.WrongKind(TokenKind.PERSON),
+            EnrollmentToken.parse("https://public.qits.wohlben.eu/onboarding/?k=${Fixtures.KEY}#t=qits_onb_p_${keyed.removePrefix("qits_onb_d_")}"),
+        )
+    }
+
+    @Test
+    fun `the download key is the part between the kind and the tilde`() {
+        assertEquals(Fixtures.KEY, EnrollmentToken.downloadKey(Fixtures.KEYED_TOKEN))
+        assertEquals(135, Fixtures.KEY.length)
+        assertNull(EnrollmentToken.downloadKey(device))
+        assertNull(EnrollmentToken.downloadKey("nonsense"))
+    }
+
+    @Test
+    fun `a key of the wrong shape is no token`() {
+        val key = Fixtures.KEY
+        for (input in listOf(
+            "qits_onb_d_${key}$secret",
+            "qits_onb_d_${key.dropLast(1)}~$secret",
+            "qits_onb_d_qk2${key.drop(3)}~$secret",
+            "qits_onb_d_$key~",
+            "qits_onb_d_~$secret",
+            "https://public.qits.wohlben.eu/onboarding/?k=$key",
+        )) {
+            assertEquals(TokenInput.Invalid, EnrollmentToken.parse(input))
+        }
     }
 
     @Test
@@ -52,6 +92,7 @@ class EnrollmentTokenTest {
     @Test
     fun `a parsed token never prints itself`() {
         assertFalse(TokenInput.Device(device).toString().contains(secret))
+        assertFalse(TokenInput.Device(Fixtures.KEYED_TOKEN).toString().contains(Fixtures.KEY))
     }
 
     @Test

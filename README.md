@@ -30,8 +30,11 @@ onboarding page, which shows it as a QR code of the redeem page's link.
 
 - **The token.** While not enrolled, the home pane shows `EnrollCard`: a field for the token, "Scan
   QR code" and the device name. The field takes the link
-  `https://public.qits.<domain>/onboarding/#t=<token>` (the token is the fragment's `t`) or a bare
-  `qits_onb_d_<43 base64url characters>`. Only a device token (`_d_`) enrolls; a person,
+  `https://public.qits.<domain>/onboarding/?k=<key>#t=<token>` (the token is the fragment's `t`;
+  the `k` is not read, the token carries the same key), the older `…/onboarding/#t=<token>`, or a
+  bare token: `qits_onb_d_<key>~<43 base64url characters>`, where the key is the 135-character
+  download key `qk1.<kid>.<payload>.<sig>` (qits-5197), or, from before that, `qits_onb_d_<43
+  base64url characters>` without a key. Only a device token (`_d_`) enrolls; a person,
   workstation or target token is refused on the phone with its kind, before anything is sent
   (`enroll/EnrollmentToken.kt`). The scanner is zxing-android-embedded's `CaptureActivity`
   (camera only, no Google Play Services); it asks for the camera when it opens.
@@ -39,7 +42,9 @@ onboarding page, which shows it as a QR code of the redeem page's link.
   and must stay one: lower-case letters, digits and inner dashes, at most 63, network-access's rule.
 - **The redeem.** `Enroller` makes an X25519 key pair with the tunnel core's
   `Tunnel.generateKeyPair()` and sends `{token, publicKey, name, client: "qits-app"}` to
-  `POST https://public.qits.<domain>/onboarding/redeem`, anonymously (no Authorization header)
+  `POST https://public.qits.<domain>/onboarding/redeem`, anonymously (no Authorization header),
+  with the token's download key as the header `Qits-Key` (the public host refuses a path that is
+  not open without one; a token without a key sends no such header, `EnrollmentToken.downloadKey`),
   and directly (`ApkStore.directClient()`): there is no tunnel yet. A 201 is the tunnel answer
   (`{peerId, tunnelIp, edge}`) plus `kind` and `next`; the app keeps the tunnel part. 403
   (token-refused: used, expired, revoked or unknown) asks for a fresh token, 409 for another name,

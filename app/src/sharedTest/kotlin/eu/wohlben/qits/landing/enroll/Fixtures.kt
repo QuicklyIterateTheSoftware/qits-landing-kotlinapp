@@ -8,6 +8,16 @@ import javax.crypto.spec.GCMParameterSpec
 /** The golden masters' shapes (qits-onboarding `an-active-device-token-to-redeem`, network-access's tunnel). */
 object Fixtures {
     const val TOKEN = "qits_onb_d_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+
+    /**
+     * A token with its download key (qits-5197), from qits-onboarding's golden masters of that
+     * ticket: `qits_onb_d_<key>~<secret>`. The key is a test vector, not a live one.
+     */
+    const val KEYED_TOKEN = "qits_onb_d_qk1.N9SmIXoRhTA.ICEiIyQlJicoKSorLC0uLwAAAABpVwqA.z7N-XkQ83kZMYfXvAJk332muHrSlpeazBCSTiXUW_Nzc2oXiUSityydAbOEoi4KlElUYRgph8c9jSmyxNxyhDw~AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+
+    /** [KEYED_TOKEN]'s download key. */
+    const val KEY = "qk1.N9SmIXoRhTA.ICEiIyQlJicoKSorLC0uLwAAAABpVwqA.z7N-XkQ83kZMYfXvAJk332muHrSlpeazBCSTiXUW_Nzc2oXiUSityydAbOEoi4KlElUYRgph8c9jSmyxNxyhDw"
+
     const val PUBLIC_KEY = "AAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc="
     const val PRIVATE_KEY = "cHJpdmF0ZS1rZXktZm9yLXRlc3RzLW9ubHktMzJieXQ="
     const val PEER_ID = "00000000-0000-4000-8000-000000000001"

@@ -45,7 +45,9 @@ sealed interface RedeemResult {
  * qits-onboarding's public redeem, `POST https://public.qits.<domain>/onboarding/redeem` with
  * `{token, publicKey, name, client}`. Anonymous (no Authorization header: the token is the credential) and
  * direct: there is no tunnel before it answers, so [client] must not be the proxied one. The token
- * goes only into the body; it is never logged, nor put into a reason.
+ * goes only into the body; it is never logged, nor put into a reason. The token's download key goes
+ * into the header `Qits-Key`, which the public host asks for before it lets the request through
+ * (qits-5197); a token from before that has no key, and the request carries no such header.
  */
 class RedeemClient(private val client: OkHttpClient, private val url: HttpUrl) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -57,7 +59,9 @@ class RedeemClient(private val client: OkHttpClient, private val url: HttpUrl) {
             put("name", name)
             put("client", CLIENT)
         }.toString().toRequestBody(JSON)
-        val request = Request.Builder().url(url).post(body).header("Accept", "application/json").build()
+        val request = Request.Builder().url(url).post(body).header("Accept", "application/json")
+            .apply { EnrollmentToken.downloadKey(token)?.let { header(KEY_HEADER, it) } }
+            .build()
         try {
             client.newCall(request).execute().use { response ->
                 val text = response.body.string()
@@ -95,6 +99,9 @@ class RedeemClient(private val client: OkHttpClient, private val url: HttpUrl) {
     companion object {
         /** What the app calls itself, so its peer is managed CLIENT: the app refreshes its own config. */
         const val CLIENT = "qits-app"
+
+        /** The header the public host reads a download key from (qits-5197). */
+        const val KEY_HEADER = "Qits-Key"
         private val JSON = "application/json".toMediaType()
 
         fun url(domain: String): HttpUrl = "https://public.qits.$domain/onboarding/redeem".toHttpUrl()
