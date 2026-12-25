@@ -192,6 +192,7 @@ private fun UpdateOffer(
         )
         is UpdateState.Installing -> stringResource(R.string.update_installing, update.release.version)
         is UpdateState.Failed -> stringResource(R.string.update_failed, update.reason)
+        UpdateState.NeedsSignIn -> stringResource(R.string.update_needs_sign_in)
         UpdateState.Idle, UpdateState.Checking, is UpdateState.UpToDate -> return
     }
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {

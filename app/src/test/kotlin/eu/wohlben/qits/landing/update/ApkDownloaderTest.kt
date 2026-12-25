@@ -1,5 +1,6 @@
 package eu.wohlben.qits.landing.update
 
+import eu.wohlben.qits.landing.auth.NotSignedInException
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -38,10 +39,12 @@ class ApkDownloaderTest {
         versionCode = 508007,
         sha256 = sha256,
         sizeBytes = size,
-        url = server.url("/artifacts/public/apk/$APK_NAME/latest").toString(),
+        url = server.url("/artifacts/apk/$APK_NAME/latest").toString(),
     )
 
-    private fun serveApk() = server.enqueue(MockResponse.Builder().code(200).body(Buffer().write(apk)).build())
+    private fun serveApk(etag: String? = null) = server.enqueue(
+        MockResponse.Builder().code(200).apply { etag?.let { addHeader("ETag", "\"$it\"") } }.body(Buffer().write(apk)).build(),
+    )
 
     private val downloader = ApkDownloader(ApkStore.directClient(OkHttpClient()))
 
@@ -54,6 +57,39 @@ class ApkDownloaderTest {
 
         assertArrayEquals(apk, file.readBytes())
         assertEquals(apk.size.toLong(), lastProgress)
+    }
+
+    @Test
+    fun `the store's ETag, the APK's sha256, passes`() {
+        serveApk(etag = apkSha256)
+
+        val file = runBlocking { downloader.download(release(), File(dir, "app.apk")) }
+
+        assertArrayEquals(apk, file.readBytes())
+    }
+
+    @Test
+    fun `an ETag of another version stops the download, the newest moved since latest json`() {
+        serveApk(etag = "cd".repeat(32))
+        val target = File(dir, "app.apk")
+
+        val e = assertThrows(ApkVerificationException::class.java) {
+            runBlocking { downloader.download(release(), target) }
+        }
+
+        assertTrue(e.message!!.contains("check again"))
+        assertFalse(target.exists())
+    }
+
+    @Test
+    fun `a refused bearer is a missing sign-in`() {
+        server.enqueue(MockResponse.Builder().code(401).body("401 Unauthorized").build())
+        val target = File(dir, "app.apk")
+
+        assertThrows(NotSignedInException::class.java) {
+            runBlocking { downloader.download(release(), target) }
+        }
+        assertFalse(target.exists())
     }
 
     @Test

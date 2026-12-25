@@ -1,5 +1,6 @@
 package eu.wohlben.qits.landing.update
 
+import eu.wohlben.qits.landing.auth.NotSignedInException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,12 @@ sealed interface UpdateState {
     data object Checking : UpdateState
     data class UpToDate(val version: String) : UpdateState
 
+    /**
+     * Nobody is signed in, or the store refused the sign-in: the store serves updates to a
+     * signed-in person only (qits-5197), so the UI says "Sign in to get updates".
+     */
+    data object NeedsSignIn : UpdateState
+
     /** A newer release: the UI offers it. */
     data class Available(val release: ApkRelease) : UpdateState
 
@@ -39,10 +46,12 @@ sealed interface UpdateState {
 }
 
 /**
- * The self-update (owner decision 1: no Play Store, ever). [check] on start reads the public
- * latest.json; when it is newer the UI offers it, and [accept] downloads it, checks its sha256 and
- * hands it to [installer]. [beforeInstall] runs right before the hand-over, which kills the
- * process: the app uses it to let an in-flight token call save its rotated refresh token first.
+ * The self-update (owner decision 1: no Play Store, ever). [check] on start reads latest.json from
+ * the apk store on the inside, with the sign-in; when it is newer the UI offers it, and [accept]
+ * downloads it, checks its size and sha256 and hands it to [installer]. While [signedIn] says no,
+ * neither asks the store: the state is [UpdateState.NeedsSignIn], and so it is when the store
+ * refuses the session. [beforeInstall] runs right before the hand-over, which kills the process:
+ * the app uses it to let an in-flight token call save its rotated refresh token first.
  */
 class SelfUpdate(
     private val checker: UpdateChecker,
@@ -51,6 +60,7 @@ class SelfUpdate(
     private val downloads: File,
     private val scope: CoroutineScope,
     private val beforeInstall: () -> Unit = {},
+    private val signedIn: () -> Boolean = { true },
     private val log: (String) -> Unit = {},
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
@@ -65,11 +75,16 @@ class SelfUpdate(
             is UpdateState.Checking, is UpdateState.NeedsPermission, is UpdateState.Downloading, is UpdateState.Installing -> return
             else -> Unit
         }
+        if (!signedIn()) {
+            _state.value = UpdateState.NeedsSignIn
+            return
+        }
         _state.value = UpdateState.Checking
         scope.launch {
             _state.value = when (val found = checker.check()) {
                 is UpdateCheck.Available -> UpdateState.Available(found.release)
                 is UpdateCheck.UpToDate -> UpdateState.UpToDate(found.release.version)
+                UpdateCheck.NeedsSignIn -> UpdateState.NeedsSignIn
                 is UpdateCheck.Failed -> {
                     log("update: $found")
                     UpdateState.Failed(found.reason)
@@ -84,6 +99,10 @@ class SelfUpdate(
             is UpdateState.Available -> current.release
             is UpdateState.NeedsPermission -> current.release
             else -> return
+        }
+        if (!signedIn()) {
+            _state.value = UpdateState.NeedsSignIn
+            return
         }
         if (!installer.canInstall()) {
             _state.value = UpdateState.NeedsPermission(release)
@@ -101,6 +120,9 @@ class SelfUpdate(
                 installer.install(apk)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: NotSignedInException) {
+                log("update: the store wants a sign-in")
+                _state.value = UpdateState.NeedsSignIn
             } catch (e: Exception) {
                 log("update: $e")
                 _state.value = UpdateState.Failed(e.message ?: e.javaClass.simpleName)

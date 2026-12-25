@@ -155,6 +155,9 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         if (call.path.startsWith(DOORS) && call.query != "project=demo") return 404 to """{"message":"no project: ${call.query}"}"""
         return when ("${call.host.substringBefore('.')} ${call.method} ${call.path}") {
             "network-access GET $PEER" -> 200 to Fixtures.peer(peerStatus)
+            // The self-update's check (qits-5197): nothing newer than the app under test.
+            "registry GET $APK_LATEST" -> 200 to """{"name":"qits-landing-kotlinapp","version":"1.0","versionCode":1,
+                "sha256":"${"0".repeat(64)}","sizeBytes":1,"url":"https://registry.qits.$DOMAIN/artifacts/apk/qits-landing-kotlinapp/latest"}"""
             "network-access GET $PEER/tunnel" -> 200 to Fixtures.tunnel()
             "projects GET $PROJECTS" -> 200 to """{"entries":[{"project":{"id":"p-1","name":"Demo","slug":"demo"}},
                 {"project":{"id":"p-2","name":"Other","slug":"other"}}]}"""
@@ -203,6 +206,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
 
     companion object {
         const val DOMAIN = "example.test"
+        const val APK_LATEST = "/artifacts/apk/qits-landing-kotlinapp/latest.json"
         const val FOLD = "1111111111111111111111111111111111111111"
         const val MOVED_FOLD = "2222222222222222222222222222222222222222"
         const val PROJECTS = "/projects/api/projects"

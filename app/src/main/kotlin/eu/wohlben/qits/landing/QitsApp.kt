@@ -115,7 +115,10 @@ open class QitsApp : Application() {
     lateinit var installer: SystemApkInstaller
         private set
 
-    /** The self-update from the public apk store, read directly, never through the tunnel. */
+    /**
+     * The self-update from the apk store on the inside (qits-artifacts, `registry.qits.<domain>`),
+     * read through the tunnel with the session's bearer ([authenticated]); nothing without a sign-in.
+     */
     lateinit var selfUpdate: SelfUpdate
         private set
 
@@ -196,12 +199,13 @@ open class QitsApp : Application() {
 
         installer = SystemApkInstaller(this)
         selfUpdate = SelfUpdate(
-            checker = UpdateChecker(direct, ApkStore.latestJsonUrl(info.domain), info.versionCode),
-            downloader = ApkDownloader(direct),
+            checker = UpdateChecker(authenticated, ApkStore.latestJsonUrl(info.domain), info.versionCode),
+            downloader = ApkDownloader(authenticated),
             installer = installer,
             downloads = File(cacheDir, "updates"),
             scope = scope,
             beforeInstall = session::awaitIdle,
+            signedIn = { session.isSignedIn },
             log = log,
         )
         updatedNotice = UpdatedNotice(

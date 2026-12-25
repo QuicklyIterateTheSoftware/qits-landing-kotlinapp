@@ -48,8 +48,10 @@ fun QitsUi(app: QitsApp) {
     val allowInstalls = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         app.selfUpdate.accept()
     }
-    LaunchedEffect(foregrounds) {
-        if (foregrounds > 0) app.selfUpdate.check()
+    // On every return to the front, and again once the session is known or changes: the store
+    // answers a signed-in person only, so a sign-in brings the check that said to sign in.
+    LaunchedEffect(foregrounds, session) {
+        if (foregrounds > 0 && session != SessionState.Loading) app.selfUpdate.check()
     }
     // The first time an accepted update needs the permission, open the setting at once.
     LaunchedEffect(update) {

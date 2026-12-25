@@ -193,11 +193,33 @@ that one names its project's slug. qits-release's states all have the project `c
 
 ## Self-update
 
-No Play Store (owner decision 1). On every start `SelfUpdate` reads
-`https://public.qits.<qits.domain>/artifacts/public/apk/qits-landing-kotlinapp/latest.json`
-directly, with a client that uses no proxy (`ApkStore.directClient()`), never through the tunnel.
-When its `versionCode` is above `BuildConfig.VERSION_CODE` the home pane offers the update; on
-yes the app downloads `url`, keeps it only if its size and sha256 are the JSON's, and hands it to a
+No Play Store (owner decision 1). Updates come from the apk store on the inside (qits-5197):
+qits-artifacts on the private host `registry.qits.<qits.domain>`, through the tunnel, with the
+signed-in person's bearer (`QitsApp.authenticated`: the session's access token, renewed once on a
+401, as for every other private host). Every time the app comes to the front, and again when the
+session is read or changes, `SelfUpdate` reads
+`https://registry.qits.<qits.domain>/artifacts/apk/qits-landing-kotlinapp/latest.json`
+(`{name, version, versionCode, sha256, sizeBytes, certificateSha256, url}`). Its `url` must be on the
+same host (the download carries the bearer); it names `/artifacts/apk/qits-landing-kotlinapp/latest`,
+the newest APK, which needs the sign-in too. No token goes in a link.
+
+**Not signed in.** Without a session the app asks the store nothing, and the Phone pane says "Sign
+in to get updates." where the update's state shows; so it does when the store answers 401 (the
+idp ended the session). It never fails silently. A 403 (a bearer without a role the store admits) is
+"The update failed: … HTTP 403".
+
+**The way back in.** A phone whose sign-in an old app broke cannot get the update that fixes it here.
+It gets the newest app from a new invitation: the onboarding page's Android link, which carries the
+invitation's download key (`https://public.qits.<domain>/artifacts/public/apk/qits-landing-kotlinapp/latest?k=<key>`),
+opened on the phone, installs over the old app (same signing key, so enrollment and files stay);
+the person then signs in again, or enrolls with that invitation if the phone has to join again. Ask
+someone inside for the invitation (the onboarding page mints it).
+
+When `versionCode` is above `BuildConfig.VERSION_CODE` the home pane offers the update; on yes the
+app downloads `url`. The newest version can change between the two reads: an `ETag` that is not the
+JSON's sha256 stops the download before its bytes ("check again"), and in any case the app keeps the
+file only if its size and sha256 are the JSON's. Android itself refuses an APK that is not signed
+with the installed app's certificate. Then the app hands it to a
 `PackageInstaller` session (`REQUEST_INSTALL_PACKAGES`). Without the "install unknown apps"
 permission it opens `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` first and continues on return.
 
@@ -283,8 +305,10 @@ with the release version as `versionName` and, as `versionCode`, the whole minut
 2026-01-01T00:00Z to the release time. The release build type has no `signingConfig`: Gradle leaves
 `app-release-unsigned.apk`, the archetype copies it to `app/build/outputs/apk/release/app-release.apk`,
 and the platform's `sign apk` step signs it with the estate's key before it goes to the apk store,
-from which `https://public.qits.<domain>/artifacts/public/apk/qits-landing-kotlinapp/latest.json`
-serves the newest version.
+from which `https://registry.qits.<domain>/artifacts/apk/qits-landing-kotlinapp/latest.json` serves
+the newest version to a signed-in phone ("Self-update"), and the public prefix
+`https://public.qits.<domain>/artifacts/public/apk/qits-landing-kotlinapp/latest` to a phone that
+has an invitation's key.
 
 Pacts (consumer `qits-landing-kotlinapp`) go to `pacts/` at the repository root and are committed,
 then declared under `contracts.pacts` in `release.yml`.

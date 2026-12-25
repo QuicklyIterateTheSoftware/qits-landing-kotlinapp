@@ -1,11 +1,13 @@
 package eu.wohlben.qits.landing.update
 
+import eu.wohlben.qits.landing.auth.NotSignedInException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okio.Buffer
 import org.junit.jupiter.api.AfterEach
@@ -18,7 +20,10 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.security.MessageDigest
 
-/** The whole flow against a fake store: check, offer, permission, download, verify, install. */
+/**
+ * The whole flow against a fake store: check, offer, permission, download, verify, install. The store
+ * is the one on the inside (qits-5197), so the client carries a sign-in as the app's does.
+ */
 class SelfUpdateTest {
     private val server = MockWebServer()
     private val apk = "not really an apk".toByteArray()
@@ -39,6 +44,14 @@ class SelfUpdateTest {
     }
 
     private val installer = FakeInstaller()
+
+    /** Whether a person is signed in; the client adds their bearer, as the app's BearerInterceptor does. */
+    @Volatile
+    private var signedIn = true
+    private val bearer = Interceptor { chain ->
+        if (!signedIn) throw NotSignedInException()
+        chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer access-1").build())
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @BeforeEach
@@ -51,7 +64,7 @@ class SelfUpdateTest {
     }
 
     private fun serveLatest(versionCode: Int, sha256: String = apkSha256) {
-        val url = server.url("/artifacts/public/apk/$APK_NAME/latest")
+        val url = server.url("/artifacts/apk/$APK_NAME/latest")
         server.enqueue(
             MockResponse.Builder().code(200).body(
                 """{"name":"$APK_NAME","version":"2026.1219.184746","versionCode":$versionCode,"sha256":"$sha256","sizeBytes":${apk.size},"url":"$url"}""",
@@ -59,17 +72,23 @@ class SelfUpdateTest {
         )
     }
 
-    private fun serveApk() = server.enqueue(MockResponse.Builder().code(200).body(Buffer().write(apk)).build())
+    /** The APK with the store's ETag, its sha256; [etag] null: an answer without one, so only the digest can tell. */
+    private fun serveApk(etag: String? = apkSha256) = server.enqueue(
+        MockResponse.Builder().code(200).apply { etag?.let { addHeader("ETag", "\"$it\"") } }.body(Buffer().write(apk)).build(),
+    )
+
+    private fun serveRefusal() = server.enqueue(MockResponse.Builder().code(401).body("401 Unauthorized").build())
 
     private fun selfUpdate(installedVersionCode: Int = 508006, beforeInstall: () -> Unit = {}): SelfUpdate {
-        val client = ApkStore.directClient(OkHttpClient())
+        val client = OkHttpClient.Builder().addInterceptor(bearer).build()
         return SelfUpdate(
-            checker = UpdateChecker(client, server.url("/artifacts/public/apk/$APK_NAME/latest.json"), installedVersionCode),
+            checker = UpdateChecker(client, server.url("/artifacts/apk/$APK_NAME/latest.json"), installedVersionCode),
             downloader = ApkDownloader(client),
             installer = installer,
             downloads = File(dir, "updates"),
             scope = scope,
             beforeInstall = beforeInstall,
+            signedIn = { signedIn },
         )
     }
 
@@ -98,6 +117,65 @@ class SelfUpdateTest {
 
         assertInstanceOf(UpdateState.Installing::class.java, update.state.value)
         assertEquals(listOf(apk.toList()), installer.installed.map { it.toList() })
+        val asked = listOf(server.takeRequest(), server.takeRequest())
+        assertEquals(listOf("/artifacts/apk/$APK_NAME/latest.json", "/artifacts/apk/$APK_NAME/latest"), asked.map { it.url.encodedPath })
+        assertEquals(listOf("Bearer access-1", "Bearer access-1"), asked.map { it.headers["Authorization"] }, "both need the sign-in")
+    }
+
+    @Test
+    fun `without a sign-in it says so and asks the store nothing, and a sign-in brings the offer`() {
+        signedIn = false
+        val update = selfUpdate()
+
+        update.check()
+
+        assertEquals(UpdateState.NeedsSignIn, update.state.value)
+        assertEquals(0, server.requestCount)
+
+        signedIn = true
+        serveLatest(508007)
+        update.check()
+        update.settle()
+        assertInstanceOf(UpdateState.Available::class.java, update.state.value)
+    }
+
+    @Test
+    fun `a store that refuses the sign-in asks for a sign-in`() {
+        serveRefusal()
+        val update = selfUpdate()
+
+        update.check()
+        update.settle()
+
+        assertEquals(UpdateState.NeedsSignIn, update.state.value)
+    }
+
+    @Test
+    fun `the download needs the sign-in too`() {
+        serveLatest(508007)
+        serveRefusal()
+        val update = selfUpdate()
+        update.check(); update.settle()
+
+        update.accept(); update.settle()
+
+        assertEquals(UpdateState.NeedsSignIn, update.state.value)
+        assertTrue(installer.installed.isEmpty())
+        assertTrue(File(dir, "updates").listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun `a sign-out between the offer and the yes asks for a sign-in, not the store`() {
+        serveLatest(508007)
+        val update = selfUpdate()
+        update.check(); update.settle()
+        signedIn = false
+
+        update.accept(); update.settle()
+
+        assertEquals(UpdateState.NeedsSignIn, update.state.value)
+        assertEquals(1, server.requestCount)
+        assertTrue(installer.installed.isEmpty())
     }
 
     @Test
@@ -114,7 +192,7 @@ class SelfUpdateTest {
     @Test
     fun `a sha256 mismatch is never installed`() {
         serveLatest(508007, sha256 = "ab".repeat(32))
-        serveApk()
+        serveApk(etag = null)
         val update = selfUpdate()
         update.check()
         update.settle()
@@ -179,7 +257,7 @@ class SelfUpdateTest {
     @Test
     fun `beforeInstall does not run when the download fails`() {
         serveLatest(508007, sha256 = "ab".repeat(32))
-        serveApk()
+        serveApk(etag = null)
         var ran = false
         val update = selfUpdate(beforeInstall = { ran = true })
         update.check(); update.settle()

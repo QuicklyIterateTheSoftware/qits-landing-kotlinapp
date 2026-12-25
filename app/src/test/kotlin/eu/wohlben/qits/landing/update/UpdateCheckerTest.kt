@@ -1,8 +1,10 @@
 package eu.wohlben.qits.landing.update
 
+import eu.wohlben.qits.landing.auth.NotSignedInException
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -20,17 +22,27 @@ class UpdateCheckerTest {
     @AfterEach
     fun tearDown() = server.close()
 
-    /** latest.json as the store answers it today, with [versionCode] swapped in. */
-    private fun latestJson(versionCode: Int, name: String = APK_NAME) = """
+    private val latestUrl get() = server.url("/artifacts/apk/$APK_NAME/latest").toString()
+
+    /**
+     * latest.json as qits-artifacts answers it on the inside (its golden master getApkLatestJson),
+     * with [versionCode] swapped in and `url` on this server.
+     */
+    private fun latestJson(versionCode: Int, name: String = APK_NAME, url: String = latestUrl) = """
         {"name":"$name","version":"2026.1219.184746","versionCode":$versionCode,
          "sha256":"225a3c00","sizeBytes":95647784,"certificateSha256":"095ab994",
-         "url":"https://public.qits.example.org/artifacts/public/apk/$APK_NAME/latest","extra":true}
+         "url":"$url","extra":true}
     """.trimIndent()
 
-    private suspend fun check(installed: Int, body: String, code: Int = 200): UpdateCheck {
+    private suspend fun check(
+        installed: Int,
+        body: String,
+        code: Int = 200,
+        client: OkHttpClient = OkHttpClient(),
+    ): UpdateCheck {
         server.enqueue(MockResponse.Builder().code(code).body(body).build())
-        val url = server.url("/artifacts/public/apk/$APK_NAME/latest.json")
-        return UpdateChecker(ApkStore.directClient(OkHttpClient()), url, installed).check()
+        val url = server.url("/artifacts/apk/$APK_NAME/latest.json")
+        return UpdateChecker(client, url, installed).check()
     }
 
     @Test
@@ -41,8 +53,8 @@ class UpdateCheckerTest {
         assertEquals(508007, release.versionCode)
         assertEquals("2026.1219.184746", release.version)
         assertEquals(95647784L, release.sizeBytes)
-        assertEquals("https://public.qits.example.org/artifacts/public/apk/$APK_NAME/latest", release.url)
-        assertEquals("/artifacts/public/apk/$APK_NAME/latest.json", server.takeRequest().url.encodedPath)
+        assertEquals(latestUrl, release.url)
+        assertEquals("/artifacts/apk/$APK_NAME/latest.json", server.takeRequest().url.encodedPath)
     }
 
     @Test
@@ -78,9 +90,36 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun `the store's address is the estate's public host`() {
+    fun `a refused bearer asks for a sign-in`() = runTest {
+        assertEquals(UpdateCheck.NeedsSignIn, check(installed = 1, body = "401 Unauthorized", code = 401))
+    }
+
+    @Test
+    fun `no sign-in at all asks for one, and nothing reaches the store`() = runTest {
+        val noSession = OkHttpClient.Builder().addInterceptor(Interceptor { throw NotSignedInException() }).build()
+
+        assertEquals(UpdateCheck.NeedsSignIn, check(installed = 1, body = latestJson(9), client = noSession))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `a bearer without the role is a failure, not a sign-in`() = runTest {
+        val found = check(installed = 1, body = "", code = 403)
+
+        assertTrue(assertInstanceOf(UpdateCheck.Failed::class.java, found).reason.contains("403"))
+    }
+
+    @Test
+    fun `an APK on another host is never asked with the bearer`() = runTest {
+        val found = check(installed = 1, body = latestJson(9, url = "https://elsewhere.example.org/artifacts/apk/$APK_NAME/latest"))
+
+        assertTrue(assertInstanceOf(UpdateCheck.Failed::class.java, found).reason.contains("another host"))
+    }
+
+    @Test
+    fun `the store's address is qits-artifacts on the inside`() {
         assertEquals(
-            "https://public.qits.wohlben.eu/artifacts/public/apk/qits-landing-kotlinapp/latest.json",
+            "https://registry.qits.wohlben.eu/artifacts/apk/qits-landing-kotlinapp/latest.json",
             ApkStore.latestJsonUrl("wohlben.eu").toString(),
         )
         assertEquals(java.net.Proxy.NO_PROXY, ApkStore.directClient().proxy)

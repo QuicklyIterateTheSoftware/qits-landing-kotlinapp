@@ -43,6 +43,7 @@
     <string name="update_needs_permission">Allow qits to install apps to update it.</string>
     <string name="update_downloading">Downloading the update… %1$d%%</string>
     <string name="update_installing">Installing version %1$s. The app closes; if it does not come back by itself, open it again.</string>
+    <string name="update_needs_sign_in">Sign in to get updates.</string>
     <string name="update_failed">The update failed: %1$s</string>
     <string name="update_accept">Update</string>
     <string name="update_allow">Allow</string>
