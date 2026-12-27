@@ -109,7 +109,8 @@ class IdpTokenPactTest {
         .matchHeader("Content-Type", "application/json.*", "application/json")
         .body(
             PactDslJsonBody()
-                .stringValue("token", Fixtures.TOKEN)
+                // The idp makes the token when it sets the state up, so the verifier puts that one in.
+                .valueFromProviderState("token", "\${token}", Fixtures.TOKEN)
                 .stringMatcher("publicKey", "[A-Za-z0-9+/]{43}=", Fixtures.PUBLIC_KEY)
                 .stringMatcher("name", "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", "pixel-8")
                 .stringValue("client", "qits-app"),

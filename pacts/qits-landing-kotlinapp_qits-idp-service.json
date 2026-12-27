@@ -275,6 +275,15 @@
           "contentType": "application/json",
           "encoded": false
         },
+        "generators": {
+          "body": {
+            "$.token": {
+              "dataType": "STRING",
+              "expression": "${token}",
+              "type": "ProviderState"
+            }
+          }
+        },
         "headers": {
           "Content-Type": [
             "application/json"
@@ -297,6 +306,14 @@
                 {
                   "match": "regex",
                   "regex": "[A-Za-z0-9+/]{43}="
+                }
+              ]
+            },
+            "$.token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             }
