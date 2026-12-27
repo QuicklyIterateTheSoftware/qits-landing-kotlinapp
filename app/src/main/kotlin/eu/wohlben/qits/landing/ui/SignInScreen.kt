@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,13 +43,13 @@ import java.io.ByteArrayInputStream
 /**
  * The sign-in, in an in-app WebView whose every request goes through the tunnel
  * (`ProxyController.setProxyOverride` to 127.0.0.1:[proxyPort]): a Custom Tab is the system
- * browser, which cannot see an in-app tunnel. It opens [authorizeUrl]; every URL the WebView is
+ * browser, which cannot see an in-app tunnel. It opens [url]; every URL the WebView is
  * about to load goes to [onNavigation] first, and the redirect to the loopback callback is never
  * loaded. While [exchanging] the code, it shows progress over the page.
  */
 @Composable
 fun SignInScreen(
-    authorizeUrl: String,
+    url: String,
     proxyPort: Int?,
     exchanging: Boolean,
     onNavigation: (String) -> Boolean,
@@ -60,8 +62,7 @@ fun SignInScreen(
             when {
                 !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ->
                     Notice(stringResource(R.string.sign_in_no_proxy), onCancel)
-                proxyPort == null -> Notice(stringResource(R.string.sign_in_waiting_for_tunnel), onCancel, busy = true)
-                else -> ProxiedWebView(authorizeUrl, proxyPort, onNavigation = { navigation(it) })
+                else -> ProxiedWebView(url, proxyPort, onNavigation = { navigation(it) }, onCancel)
             }
             if (exchanging) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
@@ -84,40 +85,60 @@ private fun Notice(text: String, onCancel: () -> Unit, busy: Boolean = false) {
 }
 
 /**
- * Sets the process-wide WebView proxy to the tunnel's port, and only then loads [url]; a new port
- * (the tunnel restarted) sets it again and reloads. Cleared when the screen goes.
+ * Sets the process-wide WebView proxy to the tunnel's port, and only then loads [url]. While the tunnel
+ * is down ([proxyPort] is null: the person looked at another app) the page stays, under a notice: the
+ * register page shows a password only once, and the person may be putting it into their password manager.
+ * The proxy setting stays too, so nothing goes around the tunnel; the tunnel's next port replaces it, and
+ * only a page that did not load is loaded again. Cleared when the screen goes.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun ProxiedWebView(url: String, proxyPort: Int, onNavigation: (String) -> Boolean) {
-    var proxied by remember(proxyPort) { mutableStateOf(false) }
+private fun ProxiedWebView(url: String, proxyPort: Int?, onNavigation: (String) -> Boolean, onCancel: () -> Unit) {
+    var proxied by remember { mutableStateOf<Int?>(null) }
+    var page by remember { mutableStateOf<WebView?>(null) }
+    val client = remember { CallbackClient(onNavigation) }
+    val main = remember { Handler(Looper.getMainLooper()) }
     DisposableEffect(proxyPort) {
-        val main = Handler(Looper.getMainLooper())
-        val config = ProxyConfig.Builder()
-            .addProxyRule("127.0.0.1:$proxyPort")
-            .build()
-        ProxyController.getInstance().setProxyOverride(config, main::post) { proxied = true }
-        onDispose {
-            proxied = false
-            ProxyController.getInstance().clearProxyOverride(main::post) {}
+        if (proxyPort != null) {
+            val config = ProxyConfig.Builder()
+                .addProxyRule("127.0.0.1:$proxyPort")
+                .build()
+            ProxyController.getInstance().setProxyOverride(config, main::post) {
+                proxied = proxyPort
+                if (client.failed) {
+                    client.failed = false
+                    page?.reload()
+                }
+            }
+        }
+        onDispose {}
+    }
+    DisposableEffect(Unit) {
+        onDispose { ProxyController.getInstance().clearProxyOverride(main::post) {} }
+    }
+    if (proxied != null) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    webViewClient = client
+                    loadUrl(url)
+                    page = this
+                }
+            },
+            onRelease = {
+                page = null
+                it.destroy()
+            },
+        )
+    }
+    if (proxyPort == null || proxied != proxyPort) {
+        Surface(modifier = Modifier.fillMaxSize()) {
+            Notice(stringResource(R.string.sign_in_waiting_for_tunnel), onCancel, busy = true)
         }
     }
-    if (!proxied) {
-        Box(modifier = Modifier.fillMaxSize()) { CircularProgressIndicator(modifier = Modifier.align(Alignment.Center)) }
-        return
-    }
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { context ->
-            WebView(context).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                webViewClient = CallbackClient(onNavigation)
-                loadUrl(url)
-            }
-        },
-        onRelease = { it.destroy() },
-    )
 }
 
 /**
@@ -127,6 +148,13 @@ private fun ProxiedWebView(url: String, proxyPort: Int, onNavigation: (String) -
  */
 private class CallbackClient(private val onNavigation: (String) -> Boolean) : WebViewClient() {
     private val main = Handler(Looper.getMainLooper())
+
+    /** Whether the page itself, not something in it, could not be loaded. */
+    var failed = false
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (request.isForMainFrame) failed = true
+    }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
         onNavigation(request.url.toString())

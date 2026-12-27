@@ -4,13 +4,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -20,21 +22,31 @@ import java.io.IOException
 /** What [RedeemClient.redeem] got back. */
 sealed interface RedeemResult {
     /**
-     * 201: the peer exists. [tunnelJson] is the network-access tunnel answer
-     * (`{peerId, tunnelIp, edge}`), what `tunnel.Start` takes.
+     * 201: the phone is connected. [tunnelJson] is the connection as `tunnel.Start` takes it
+     * (`{peerId, tunnelIp, edge}`). [register]: the token is an invitation, and the person has no
+     * account yet.
      */
-    data class Enrolled(val peerId: String, val tunnelJson: String) : RedeemResult
+    data class Enrolled(val peerId: String, val tunnelJson: String, val register: Boolean) : RedeemResult
 
-    /** 403 token-refused: used, expired, revoked or unknown. */
+    /** 201, but on a network this version of the app does not know. */
+    data object UnknownNetwork : RedeemResult
+
+    /** 403 token-refused, or the public host's 401 for the token's key: used, expired, revoked or unknown. */
     data object TokenRefused : RedeemResult
 
-    /** 400: the server named what was wrong (the key or the name). */
+    /** 409 used-by-another-device. */
+    data object UsedByAnother : RedeemResult
+
+    /** 409 revoked: the phone joined with this token and was removed since. */
+    data object Removed : RedeemResult
+
+    /** 400: the server named what was wrong. */
     data class BadRequest(val detail: String) : RedeemResult
 
-    /** 409: network-access already has a peer by that name. */
+    /** 409 name-taken: the person has a device of that name. The token stays this phone's. */
     data object NameTaken : RedeemResult
 
-    /** 503 try-again: retry after [retryAfterSeconds], when the server said. */
+    /** 503 or 429: retry after [retryAfterSeconds], when the server said. The token stays this phone's. */
     data class TryAgain(val retryAfterSeconds: Long?) : RedeemResult
 
     /** No answer, or one the app does not understand. */
@@ -42,35 +54,42 @@ sealed interface RedeemResult {
 }
 
 /**
- * qits-onboarding's public redeem, `POST https://public.qits.<domain>/onboarding/redeem` with
- * `{token, publicKey, name, client}`. Anonymous (no Authorization header: the token is the credential) and
- * direct: there is no tunnel before it answers, so [client] must not be the proxied one. The token
- * goes only into the body; it is never logged, nor put into a reason. The token's download key goes
- * into the header `Qits-Key`, which the public host asks for before it lets the request through
- * (qits-5197); a token from before that has no key, and the request carries no such header.
+ * The idp's join (`connectDevice`, qits-5479), at the address the person's link names, with
+ * `{token, publicKey, name, client}`. Anonymous (no Authorization header: the token is the credential)
+ * and direct: there is no tunnel before it answers, so [client] must not be the proxied one, and must
+ * follow no redirect. The token goes only into the body; it is never logged, nor put into a reason.
+ * Its download key goes into the header `Qits-Key`, which the public host asks for (qits-5197).
  */
-class RedeemClient(private val client: OkHttpClient, private val url: HttpUrl) {
+class RedeemClient(private val client: OkHttpClient) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun redeem(token: String, publicKey: String, name: String): RedeemResult = withContext(Dispatchers.IO) {
+    suspend fun redeem(link: LinkInput.Link, publicKey: String, name: String): RedeemResult = withContext(Dispatchers.IO) {
+        val url = link.redeem
         val body = buildJsonObject {
-            put("token", token)
+            put("token", link.token)
             put("publicKey", publicKey)
             put("name", name)
             put("client", CLIENT)
         }.toString().toRequestBody(JSON)
-        val request = Request.Builder().url(url).post(body).header("Accept", "application/json")
-            .apply { EnrollmentToken.downloadKey(token)?.let { header(KEY_HEADER, it) } }
+        val request = Request.Builder().url(url).post(body)
+            .header("Accept", "application/json")
+            .header(KEY_HEADER, link.downloadKey)
             .build()
         try {
             client.newCall(request).execute().use { response ->
                 val text = response.body.string()
+                val code = member(text, "code")
                 when (response.code) {
                     201 -> enrolled(text)
-                    403 -> RedeemResult.TokenRefused
-                    409 -> RedeemResult.NameTaken
-                    400 -> RedeemResult.BadRequest(detailOf(text) ?: "the server refused the request")
-                    503 -> RedeemResult.TryAgain(response.header("Retry-After")?.trim()?.toLongOrNull())
+                    401, 403 -> RedeemResult.TokenRefused
+                    400, 413 -> RedeemResult.BadRequest(member(text, "message") ?: "the server refused the request")
+                    429, 503 -> RedeemResult.TryAgain(response.header("Retry-After")?.trim()?.toLongOrNull())
+                    409 -> when (code) {
+                        "name-taken" -> RedeemResult.NameTaken
+                        "used-by-another-device" -> RedeemResult.UsedByAnother
+                        "revoked" -> RedeemResult.Removed
+                        else -> RedeemResult.Failed("$url answered HTTP 409")
+                    }
                     else -> RedeemResult.Failed("$url answered HTTP ${response.code}")
                 }
             }
@@ -79,19 +98,29 @@ class RedeemClient(private val client: OkHttpClient, private val url: HttpUrl) {
         }
     }
 
-    /** The 201's tunnel part; `kind`, `next` and any key the app does not know stay out. */
     private fun enrolled(text: String): RedeemResult = try {
         val answer = json.parseToJsonElement(text).jsonObject
-        val tunnel = TunnelJson.of(answer)
-        RedeemResult.Enrolled(peerId = TunnelJson.peerId(tunnel), tunnelJson = tunnel.toString())
+        val connection = answer.getValue("connection").jsonObject
+        if (connection["network"]?.jsonPrimitive?.content != NETWORK) {
+            RedeemResult.UnknownNetwork
+        } else {
+            val tunnel = TunnelJson.ofConnection(connection)
+            RedeemResult.Enrolled(
+                peerId = TunnelJson.peerId(tunnel),
+                tunnelJson = tunnel.toString(),
+                register = answer["next"]?.jsonObject?.get("step")?.jsonPrimitive?.content == "register",
+            )
+        }
     } catch (e: SerializationException) {
-        RedeemResult.Failed("the redeem's answer is not a tunnel: ${e.message}")
+        RedeemResult.Failed("the answer is no connection")
     } catch (e: IllegalArgumentException) {
-        RedeemResult.Failed("the redeem's answer is not a tunnel: ${e.message}")
+        RedeemResult.Failed("the answer is no connection: ${e.message}")
+    } catch (e: NoSuchElementException) {
+        RedeemResult.Failed("the answer is no connection: ${e.message}")
     }
 
-    private fun detailOf(text: String): String? = try {
-        json.parseToJsonElement(text).jsonObject["detail"]?.jsonPrimitive?.content
+    private fun member(text: String, name: String): String? = try {
+        json.parseToJsonElement(text).jsonObject[name]?.jsonPrimitive?.content
     } catch (e: Exception) {
         null
     }
@@ -102,15 +131,45 @@ class RedeemClient(private val client: OkHttpClient, private val url: HttpUrl) {
 
         /** The header the public host reads a download key from (qits-5197). */
         const val KEY_HEADER = "Qits-Key"
-        private val JSON = "application/json".toMediaType()
 
-        fun url(domain: String): HttpUrl = "https://public.qits.$domain/onboarding/redeem".toHttpUrl()
+        /** qits-network-access' network, the one [TunnelRefresher] keeps current. */
+        const val NETWORK = "qits-private"
+        private val JSON = "application/json".toMediaType()
     }
 }
 
-/** The tunnel answer, `{peerId, tunnelIp, edge}`, as network-access and the redeem send it. */
+/** The tunnel as the core takes it, `{peerId, tunnelIp, edge}`: network-access's own form. */
 object TunnelJson {
     private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+    /**
+     * The idp's `connection`, which names no service's form, as the tunnel. It has to be what
+     * network-access answers for the same peer, or the first refresh would restart the tunnel.
+     */
+    fun ofConnection(connection: JsonObject): JsonObject {
+        fun text(from: JsonObject, name: String) = requireNotNull(from[name]) { "$name is missing" }.jsonPrimitive.content
+        val server = requireNotNull(connection["server"]) { "server is missing" }.jsonObject
+        val endpoint = text(server, "endpoint")
+        val port = requireNotNull(endpoint.substringAfterLast(':', "").toIntOrNull()) { "server.endpoint has no port" }
+        val dns = text(connection, "dns")
+        return of(
+            buildJsonObject {
+                put("peerId", text(connection, "id"))
+                put("tunnelIp", text(connection, "address"))
+                putJsonObject("edge") {
+                    put("publicKey", text(server, "publicKey"))
+                    put("publicAddress", endpoint.substringBeforeLast(':').removeSurrounding("[", "]"))
+                    put("listenPort", port)
+                    put("dnsAddress", dns)
+                    put("tunnelCidr", text(connection, "addressRange"))
+                    put("mtu", requireNotNull(connection["mtu"]) { "mtu is missing" }.jsonPrimitive.int)
+                    put("domain", text(connection, "domain"))
+                    // The server's own address is in allowedIps too; the core adds it itself.
+                    put("routedCidrs", JsonArray(server["allowedIps"]?.jsonArray.orEmpty().filter { it.jsonPrimitive.content != "$dns/32" }))
+                }
+            },
+        )
+    }
 
     /** The tunnel keys of [answer]; throws [IllegalArgumentException] when one is missing. */
     fun of(answer: JsonObject): JsonObject {

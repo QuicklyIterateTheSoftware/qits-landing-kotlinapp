@@ -5,18 +5,15 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** The golden masters' shapes (qits-onboarding `an-active-device-token-to-redeem`, network-access's tunnel). */
+/** The golden masters' shapes (qits-idp `an-open-invitation-that-connects-a-device`, network-access's tunnel). */
 object Fixtures {
-    const val TOKEN = "qits_onb_d_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    const val DOMAIN = "wohlben.eu"
 
-    /**
-     * A token with its download key (qits-5197), from qits-onboarding's golden masters of that
-     * ticket: `qits_onb_d_<key>~<secret>`. The key is a test vector, not a live one.
-     */
-    const val KEYED_TOKEN = "qits_onb_d_qk1.N9SmIXoRhTA.ICEiIyQlJicoKSorLC0uLwAAAABpVwqA.z7N-XkQ83kZMYfXvAJk332muHrSlpeazBCSTiXUW_Nzc2oXiUSityydAbOEoi4KlElUYRgph8c9jSmyxNxyhDw~AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-
-    /** [KEYED_TOKEN]'s download key. */
+    /** A download key (qits-5197): a test vector, not a live one. */
     const val KEY = "qk1.N9SmIXoRhTA.ICEiIyQlJicoKSorLC0uLwAAAABpVwqA.z7N-XkQ83kZMYfXvAJk332muHrSlpeazBCSTiXUW_Nzc2oXiUSityydAbOEoi4KlElUYRgph8c9jSmyxNxyhDw"
+
+    /** The token of a link: the key, and the secret that only the idp checks. */
+    const val TOKEN = "qits_idp_$KEY~AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 
     const val PUBLIC_KEY = "AAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc="
     const val PRIVATE_KEY = "cHJpdmF0ZS1rZXktZm9yLXRlc3RzLW9ubHktMzJieXQ="
@@ -28,10 +25,13 @@ object Fixtures {
          "routedCidrs":["10.231.0.0/20"],"tunnelCidr":"100.96.0.0/24"}
     """.trimIndent()
 
-    /** The redeem's 201, with a key the app does not know. */
-    val REDEEMED = """
-        {"kind":"DEVICE","peerId":"$PEER_ID","tunnelIp":"100.96.0.10","edge":$EDGE,
-         "next":{"idp":"https://idp.qits.example.test/idp"},"later":true}
+    /** The join's 201, with a key the app does not know; [step] is what the person does next. */
+    fun connected(step: String = "sign-in", network: String = "qits-private") = """
+        {"connection":{"network":"$network","id":"$PEER_ID","address":"100.96.0.10","addressRange":"100.96.0.0/24",
+          "dns":"100.96.0.1","domain":"wohlben.eu","mtu":1380,
+          "server":{"publicKey":"AAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc=","endpoint":"46.224.171.33:47812",
+            "allowedIps":["100.96.0.1/32","10.231.0.0/20"]}},
+         "next":{"step":"$step","url":"https://elsewhere.example/"},"later":true}
     """.trimIndent()
 
     fun tunnel(publicAddress: String = "46.224.171.33") = """

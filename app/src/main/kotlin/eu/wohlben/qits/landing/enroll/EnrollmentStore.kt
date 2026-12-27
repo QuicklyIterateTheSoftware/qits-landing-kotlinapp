@@ -7,15 +7,24 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.Base64
 
-/** What enrollment leaves on the phone: the peer, its tunnel JSON and its WireGuard private key. */
-data class Enrollment(val peerId: String, val name: String, val tunnelJson: String, val privateKey: String) {
+/**
+ * What enrollment leaves on the phone: the peer, its tunnel JSON and its WireGuard private key, and the
+ * token of the [invitation] it joined with until the person has registered.
+ */
+data class Enrollment(
+    val peerId: String,
+    val name: String,
+    val tunnelJson: String,
+    val privateKey: String,
+    val invitation: String? = null,
+) {
     override fun toString(): String = "Enrollment(peerId=$peerId, name=$name, privateKey=<redacted>)"
 }
 
 /**
  * The enrollment in app-private storage, one JSON file: the peer id, its name, the tunnel JSON, and
- * the private key sealed by [wrapper] (its IV and ciphertext, base64). The plain key exists only in
- * memory. Writes go to a temporary file renamed over the old one, so a crash leaves either.
+ * the private key sealed by [wrapper] (its IV and ciphertext, base64). An invitation's token is sealed
+ * the same way: it is worth an account. The plain key and token exist only in memory. Writes go to a temporary file renamed over the old one, so a crash leaves either.
  *
  * It is the tunnel's [TunnelCredentialsSource]: [current] opens the key on every start, off the
  * main thread.
@@ -31,6 +40,9 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
         val tunnelJson: String,
         val iv: String,
         val ciphertext: String,
+        // Absent in a file of a release before qits-5480.
+        val invitationIv: String? = null,
+        val invitationCiphertext: String? = null,
     )
 
     private val json = Json {
@@ -41,6 +53,7 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     @Synchronized
     fun save(enrollment: Enrollment) {
         val sealed = wrapper.seal(enrollment.privateKey.toByteArray(Charsets.UTF_8))
+        val invitation = enrollment.invitation?.let { wrapper.seal(it.toByteArray(Charsets.UTF_8)) }
         write(
             Stored(
                 peerId = enrollment.peerId,
@@ -48,6 +61,8 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
                 tunnelJson = enrollment.tunnelJson,
                 iv = B64.encodeToString(sealed.iv),
                 ciphertext = B64.encodeToString(sealed.ciphertext),
+                invitationIv = invitation?.let { B64.encodeToString(it.iv) },
+                invitationCiphertext = invitation?.let { B64.encodeToString(it.ciphertext) },
             ),
         )
     }
@@ -62,6 +77,13 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
         if (sameJson(stored.tunnelJson, tunnelJson)) return false
         write(stored.copy(tunnelJson = tunnelJson))
         return true
+    }
+
+    /** Forgets the invitation's token, once it is used or no longer needed. */
+    @Synchronized
+    fun clearInvitation() {
+        val stored = read() ?: return
+        if (stored.invitationCiphertext != null) write(stored.copy(invitationIv = null, invitationCiphertext = null))
     }
 
     /** Whether an enrollment is stored, without opening its key. */
@@ -79,8 +101,10 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     fun load(): Enrollment? {
         val stored = read() ?: return null
         return try {
-            val key = wrapper.open(Sealed(B64D.decode(stored.iv), B64D.decode(stored.ciphertext)))
-            Enrollment(stored.peerId, stored.name, stored.tunnelJson, String(key, Charsets.UTF_8))
+            fun open(iv: String, ciphertext: String) =
+                String(wrapper.open(Sealed(B64D.decode(iv), B64D.decode(ciphertext))), Charsets.UTF_8)
+            val invitation = stored.invitationIv?.let { iv -> stored.invitationCiphertext?.let { open(iv, it) } }
+            Enrollment(stored.peerId, stored.name, stored.tunnelJson, open(stored.iv, stored.ciphertext), invitation)
         } catch (e: Exception) {
             log("enrollment: the stored key cannot be opened (${e.javaClass.simpleName}); enroll again")
             null

@@ -51,7 +51,7 @@ fun HomeScreen(
     update: UpdateState,
     enroll: EnrollState,
     defaultDeviceName: String,
-    onEnroll: (token: String, name: String) -> Unit,
+    onEnroll: (link: String, name: String) -> Unit,
     session: SessionState,
     signIn: SignInState,
     onSignIn: () -> Unit,
@@ -60,6 +60,7 @@ fun HomeScreen(
     onDismissUpdate: () -> Unit,
     onAllowInstalls: () -> Unit,
     modifier: Modifier = Modifier,
+    onRegister: () -> Unit = {},
     updatedTo: String? = null,
     onDismissUpdated: () -> Unit = {},
 ) {
@@ -112,7 +113,7 @@ fun HomeScreen(
                             Text(text = stringResource(R.string.signed_in), style = MaterialTheme.typography.bodyMedium)
                             TextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) }
                         }
-                        is SessionState.SignedOut -> SignInCard(session, signIn, onSignIn)
+                        is SessionState.SignedOut -> SignInCard(session, signIn, onSignIn, onRegister.takeIf { enroll.register })
                         SessionState.Loading -> Unit
                     }
                 }
@@ -142,14 +143,26 @@ private fun tunnelText(state: TunnelController.State): String = when (state) {
     is TunnelController.State.Failed -> stringResource(R.string.tunnel_failed, state.message)
 }
 
-/** Sign-in, once the phone is enrolled and nobody is signed in: why, and the button. */
+/**
+ * Sign-in, once the phone is enrolled and nobody is signed in: why, and the button. With [onRegister],
+ * after an invitation, making the account comes first; whoever made it elsewhere signs in.
+ */
 @Composable
-private fun SignInCard(session: SessionState.SignedOut, signIn: SignInState, onSignIn: () -> Unit) {
+private fun SignInCard(session: SessionState.SignedOut, signIn: SignInState, onSignIn: () -> Unit, onRegister: (() -> Unit)?) {
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = stringResource(R.string.sign_in_title), style = MaterialTheme.typography.titleMedium)
             Text(
-                text = stringResource(if (session.expired) R.string.sign_in_expired else R.string.sign_in_explain),
+                text = stringResource(if (onRegister != null) R.string.register_title else R.string.sign_in_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = stringResource(
+                    when {
+                        onRegister != null -> R.string.register_explain
+                        session.expired -> R.string.sign_in_expired
+                        else -> R.string.sign_in_explain
+                    },
+                ),
                 style = MaterialTheme.typography.bodySmall,
             )
             (signIn as? SignInState.Failed)?.let {
@@ -159,7 +172,12 @@ private fun SignInCard(session: SessionState.SignedOut, signIn: SignInState, onS
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            Button(onClick = onSignIn) { Text(stringResource(R.string.sign_in_accept)) }
+            if (onRegister != null) {
+                Button(onClick = onRegister) { Text(stringResource(R.string.register_accept)) }
+                TextButton(onClick = onSignIn) { Text(stringResource(R.string.register_have_account)) }
+            } else {
+                Button(onClick = onSignIn) { Text(stringResource(R.string.sign_in_accept)) }
+            }
         }
     }
 }

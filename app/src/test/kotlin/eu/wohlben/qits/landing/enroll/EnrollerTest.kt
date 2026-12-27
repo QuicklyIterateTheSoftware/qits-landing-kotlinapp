@@ -2,7 +2,6 @@ package eu.wohlben.qits.landing.enroll
 
 import eu.wohlben.qits.landing.tunnel.FakeTunnelCore
 import eu.wohlben.qits.landing.tunnel.TunnelController
-import eu.wohlben.qits.landing.update.ApkStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,12 +9,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mockwebserver3.MockResponse
-import mockwebserver3.MockWebServer
-import okhttp3.OkHttpClient
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -24,14 +21,14 @@ import java.io.File
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The whole enrollment against a MockWebServer standing in for qits-onboarding, with the real
- * [TunnelController] over a [FakeTunnelCore]: not enrolled, then the token, then the tunnel up.
+ * The whole enrollment against a [FakeIdp], with the real [TunnelController] over a [FakeTunnelCore]:
+ * not enrolled, then the link, then the tunnel up.
  */
 class EnrollerTest {
     @TempDir
     lateinit var dir: File
 
-    private val server = MockWebServer()
+    private val idp = FakeIdp()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val core = FakeTunnelCore(port = 41234)
     private val wrapper = FakeKeyWrapper()
@@ -41,7 +38,6 @@ class EnrollerTest {
 
     @BeforeEach
     fun setUp() {
-        server.start()
         store = EnrollmentStore(File(dir, "enrollment.json"), wrapper)
         controller = TunnelController(core, store, scope)
         enroller = enroller()
@@ -50,12 +46,13 @@ class EnrollerTest {
     @AfterEach
     fun tearDown() {
         scope.cancel()
-        server.close()
+        idp.close()
     }
 
     private fun enroller(keys: KeyPairGenerator = Fixtures.KEYS) = Enroller(
+        domain = Fixtures.DOMAIN,
         keys = keys,
-        redeem = RedeemClient(ApkStore.directClient(OkHttpClient()), server.url("/onboarding/redeem")),
+        redeem = RedeemClient(idp.direct),
         store = store,
         scope = scope,
         onEnrolled = controller::credentialsChanged,
@@ -69,14 +66,14 @@ class EnrollerTest {
         await { enroller.state.first { it != EnrollState.Enrolling && it != EnrollState.Loading } }
 
     @Test
-    fun `a redeemed token stores the enrollment and brings the tunnel up`() {
+    fun `a link stores the enrollment and brings the tunnel up`() {
         enroller.restore()
         assertEquals(EnrollState.NotEnrolled, enroller.state.value)
         controller.onStart(NoOwner)
         awaitTunnel(TunnelController.State.NotEnrolled)
 
-        server.enqueue(MockResponse.Builder().code(201).body(Fixtures.REDEEMED).build())
-        enroller.enroll("https://public.qits.wohlben.eu/onboarding/#t=${Fixtures.TOKEN}", " pixel-8 ")
+        idp.answer(201, Fixtures.connected())
+        enroller.enroll(idp.link(), " pixel-8 ")
 
         assertEquals(EnrollState.Enrolled(Fixtures.PEER_ID, "pixel-8"), awaitSettled())
         awaitTunnel(TunnelController.State.Up(41234))
@@ -87,8 +84,8 @@ class EnrollerTest {
 
     @Test
     fun `a restart finds the enrollment and the tunnel comes up from storage`() {
-        server.enqueue(MockResponse.Builder().code(201).body(Fixtures.REDEEMED).build())
-        enroller.enroll(Fixtures.TOKEN, "pixel-8")
+        idp.answer(201, Fixtures.connected())
+        enroller.enroll(idp.link(), "pixel-8")
         awaitSettled()
 
         val restarted = enroller()
@@ -103,9 +100,9 @@ class EnrollerTest {
     fun `a refused token leaves the phone not enrolled and the tunnel down`() {
         controller.onStart(NoOwner)
         awaitTunnel(TunnelController.State.NotEnrolled)
-        server.enqueue(MockResponse.Builder().code(403).body("""{"error":"token-refused"}""").build())
+        idp.answer(403, """{"code":"token-refused"}""")
 
-        enroller.enroll(Fixtures.TOKEN, "pixel-8")
+        enroller.enroll(idp.link(), "pixel-8")
 
         assertEquals(EnrollState.Failed(EnrollFailure.TokenRefused), awaitSettled())
         assertFalse(store.isEnrolled)
@@ -114,41 +111,80 @@ class EnrollerTest {
     }
 
     @Test
-    fun `a wrong kind, garbage or a bad name never reaches the server`() {
-        enroller.enroll(Fixtures.TOKEN.replace("_d_", "_p_"), "pixel-8")
-        assertEquals(EnrollState.Failed(EnrollFailure.WrongKind(TokenKind.PERSON)), awaitSettled())
+    fun `another platform's link, garbage or a bad name never reaches the server`() {
+        enroller.enroll("https://evil.example/connect/#t=${Fixtures.TOKEN}", "pixel-8")
+        assertEquals(EnrollState.Failed(EnrollFailure.OtherPlatform("evil.example")), awaitSettled())
 
         enroller.enroll("not a token", "pixel-8")
-        assertEquals(EnrollState.Failed(EnrollFailure.NotAToken), awaitSettled())
+        assertEquals(EnrollState.Failed(EnrollFailure.NotALink), awaitSettled())
 
-        enroller.enroll(Fixtures.TOKEN, "Pixel_8")
+        enroller.enroll(idp.link(), "Pixel_8")
         assertEquals(EnrollState.Failed(EnrollFailure.BadName), awaitSettled())
 
         enroller.enroll("", "pixel-8")
-        assertEquals(EnrollState.Failed(EnrollFailure.NoToken), awaitSettled())
+        assertEquals(EnrollState.Failed(EnrollFailure.NoLink), awaitSettled())
 
-        assertEquals(0, server.requestCount)
+        assertEquals(0, idp.server.requestCount)
     }
 
     @Test
     fun `a taken name and a busy server are reported`() {
-        server.enqueue(MockResponse.Builder().code(409).body("""{"error":"name-taken"}""").build())
-        enroller.enroll(Fixtures.TOKEN, "pixel-8")
+        idp.answer(409, """{"code":"name-taken"}""")
+        enroller.enroll(idp.link(), "pixel-8")
         assertEquals(EnrollState.Failed(EnrollFailure.NameTaken), awaitSettled())
 
-        server.enqueue(MockResponse.Builder().code(503).addHeader("Retry-After", "5").body("""{"error":"try-again"}""").build())
-        enroller.enroll(Fixtures.TOKEN, "pixel-8")
+        idp.answer(503, """{"code":"try-again"}""", mapOf("Retry-After" to "5"))
+        enroller.enroll(idp.link(), "pixel-8")
         assertEquals(EnrollState.Failed(EnrollFailure.TryAgain(5)), awaitSettled())
+    }
+
+    @Test
+    fun `a lost answer is asked for again with the same key pair, which the token belongs to`() {
+        val pairs = ArrayDeque((1..2).map { WireGuardKeyPair("private-$it", "public-$it") })
+        val enroller = enroller(keys = { pairs.removeFirst() })
+        fun attempt(link: String): String {
+            enroller.enroll(link, "pixel-8")
+            await { enroller.state.first { it != EnrollState.Enrolling && it != EnrollState.Loading } }
+            return idp.server.takeRequest().body!!.utf8().substringAfter("\"publicKey\":\"").substringBefore('"')
+        }
+        idp.answer(500, "")
+        assertEquals("public-1", attempt(idp.link()))
+        idp.answer(500, "")
+        assertEquals("public-1", attempt(idp.link()))
+        idp.answer(201, Fixtures.connected())
+        assertEquals("public-2", attempt(idp.link(Fixtures.TOKEN + "2")))
+        assertEquals("private-2", store.load()!!.privateKey)
+    }
+
+    @Test
+    fun `an invitation is kept, sealed, until the person is signed in`() {
+        idp.answer(201, Fixtures.connected("register"))
+        enroller.enroll(idp.link(), "pixel-8")
+
+        assertEquals(EnrollState.Enrolled(Fixtures.PEER_ID, "pixel-8", register = true), awaitSettled())
+        assertEquals(Fixtures.TOKEN, store.load()!!.invitation)
+        assertFalse(File(dir, "enrollment.json").readText().contains(Fixtures.KEY))
+        // The app was closed before the person registered.
+        val restarted = enroller()
+        restarted.restore()
+        assertEquals(EnrollState.Enrolled(Fixtures.PEER_ID, "pixel-8", register = true), restarted.state.value)
+
+        restarted.registered()
+
+        assertEquals(EnrollState.Enrolled(Fixtures.PEER_ID, "pixel-8"), restarted.state.value)
+        assertNull(store.load()!!.invitation)
+        assertEquals(Fixtures.PRIVATE_KEY, store.load()!!.privateKey)
+        assertFalse(File(dir, "enrollment.json").readText().contains("invitationCiphertext\":\""))
     }
 
     @Test
     fun `a key pair that cannot be made fails without a redeem`() {
         val failing = enroller(keys = { error("no entropy") })
-        failing.enroll(Fixtures.TOKEN, "pixel-8")
+        failing.enroll(idp.link(), "pixel-8")
 
         val state = await { failing.state.first { it is EnrollState.Failed } }
         assertTrue(state is EnrollState.Failed && state.reason is EnrollFailure.Error)
-        assertEquals(0, server.requestCount)
+        assertEquals(0, idp.server.requestCount)
     }
 
     private object NoOwner : androidx.lifecycle.LifecycleOwner {

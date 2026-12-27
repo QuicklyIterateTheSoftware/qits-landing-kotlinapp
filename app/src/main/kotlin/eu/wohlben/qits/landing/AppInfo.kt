@@ -6,9 +6,6 @@ data class AppInfo(
     val versionCode: Int,
     val domain: String,
 ) {
-    /** The estate's public host: the redeem of an invitation, and the first APK, with its key. */
-    val publicHost: String get() = "public.qits.$domain"
-
     companion object {
         val current = AppInfo(
             versionName = BuildConfig.VERSION_NAME,

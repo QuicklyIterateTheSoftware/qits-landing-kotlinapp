@@ -41,14 +41,24 @@ object Pkce {
 }
 
 /**
- * One sign-in attempt: the authorize URL the WebView opens, and the verifier and state its callback
- * is checked and exchanged with. Lives only in memory; never logged.
+ * One sign-in attempt: the URL the WebView opens (authorize, or register before it), and the verifier
+ * and state its callback is checked and exchanged with. Lives only in memory; never logged.
  */
 class SignInRequest(val url: HttpUrl, val verifier: String, val state: String) {
     override fun toString(): String = "SignInRequest(<redacted>)"
 
     companion object {
-        fun create(authorize: HttpUrl, peerId: String, random: SecureRandom = SecureRandom()): SignInRequest {
+        /**
+         * With an [invitation]'s token the person registers first: the idp's register page signs them in
+         * and goes on to the authorize URL. The token is behind the `#`, so no server sees it there.
+         * The page's address is the app's own and not the one the join answered.
+         */
+        fun create(
+            authorize: HttpUrl,
+            peerId: String,
+            invitation: String? = null,
+            random: SecureRandom = SecureRandom(),
+        ): SignInRequest {
             val verifier = Pkce.verifier(random)
             val state = Pkce.state(random)
             val url = authorize.newBuilder()
@@ -60,7 +70,11 @@ class SignInRequest(val url: HttpUrl, val verifier: String, val state: String) {
                 .addQueryParameter("peer_id", peerId)
                 .addQueryParameter("state", state)
                 .build()
-            return SignInRequest(url, verifier, state)
+            val opened = if (invitation == null) url else authorize.newBuilder("register")!!
+                .addQueryParameter("redirect", "${url.encodedPath}?${url.encodedQuery}")
+                .fragment("token=$invitation")
+                .build()
+            return SignInRequest(opened, verifier, state)
         }
     }
 }

@@ -243,9 +243,9 @@ class AppOnDeviceTest {
         compose.onNodeWithText(TITLE).assertDoesNotExist()
         await("what was read is forgotten") { app.panes.board.value.value == null }
 
-        compose.onNodeWithText("Enroll again").performClick()
-        compose.onNodeWithText("Give up and enroll").performClick()
-        awaitText("Enroll this phone")
+        compose.onNodeWithText("Connect again").performClick()
+        compose.onNodeWithText("Give up and connect again").performClick()
+        awaitText("Connect this phone")
         assertNothingFromBefore(app)
     }
 

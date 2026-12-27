@@ -15,11 +15,10 @@ artifacts:
 # provider is declared here as `<provider>: { packages: [...] }` once its first pact exists.
 contracts:
   pacts:
-    # Enrollment's redeem (qits-4200).
-    qits-onboarding-goservice: { packages: [maven] }
     # The tunnel refresh's getPeer and getPeerTunnel, with the signed-in person's bearer (qits-4201).
     qits-network-access-service: { packages: [maven] }
-    # Sign-in's code exchange and refresh (issueToken, client qits-android, qits-4201).
+    # The join by the idp's link (connectDevice, qits-5480), and sign-in's code exchange and refresh
+    # (issueToken, client qits-android, qits-4201).
     # qits-idp-goservice verifies consumer pacts under the provider name qits-idp-service.
     qits-idp-service: { packages: [maven] }
     # The Work pane: the project picker, the board, an item, its thread and a comment (qits-4202).

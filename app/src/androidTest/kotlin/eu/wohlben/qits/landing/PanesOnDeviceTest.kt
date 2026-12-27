@@ -28,6 +28,7 @@ import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.EnrollState
 import eu.wohlben.qits.landing.enroll.Enroller
 import eu.wohlben.qits.landing.enroll.EnrollmentStore
+import eu.wohlben.qits.landing.enroll.FakeIdp
 import eu.wohlben.qits.landing.enroll.FakeKeyWrapper
 import eu.wohlben.qits.landing.enroll.Fixtures
 import eu.wohlben.qits.landing.enroll.RedeemClient
@@ -36,18 +37,12 @@ import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.ui.HomeScreen
 import eu.wohlben.qits.landing.ui.PanesScreen
 import eu.wohlben.qits.landing.ui.QitsTheme
-import eu.wohlben.qits.landing.update.ApkStore
 import eu.wohlben.qits.landing.update.UpdateState
 import eu.wohlben.qits.landing.work.WorkFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import mockwebserver3.MockResponse
-import mockwebserver3.MockWebServer
-import okhttp3.OkHttpClient
-import okhttp3.tls.HandshakeCertificates
-import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -100,6 +95,7 @@ class PanesOnDeviceTest {
         enroll: EnrollState = EnrollState.Enrolled("peer", "pixel-8"),
         onEnroll: (String, String) -> Unit = { _, _ -> },
         onSignIn: () -> Unit = {},
+        onRegister: () -> Unit = {},
     ) = HomeScreen(
         info = AppInfo("dev", 1, FakeEstate.DOMAIN),
         tunnel = TunnelController.State.NotEnrolled,
@@ -111,6 +107,7 @@ class PanesOnDeviceTest {
         session = session,
         signIn = SignInState.Idle,
         onSignIn = onSignIn,
+        onRegister = onRegister,
         onSignOut = {},
         onAcceptUpdate = {},
         onDismissUpdate = {},
@@ -118,20 +115,17 @@ class PanesOnDeviceTest {
     )
 
     @Test
-    fun aDeviceTokenEnrollsThePhone() {
-        val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
-        val trust = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
+    fun anInvitationsLinkConnectsThePhoneAndLeadsToTheRegistration() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val file = File(compose.activity.cacheDir, "panes-enrollment.json").apply { delete() }
-        val onboarding = MockWebServer()
+        var registers = 0
+        val idp = FakeIdp()
         try {
-            onboarding.useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory())
-            onboarding.enqueue(MockResponse.Builder().code(201).addHeader("Content-Type", "application/json").body(Fixtures.REDEEMED).build())
-            onboarding.start()
-            val direct = OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
+            idp.answer(201, Fixtures.connected("register"))
             val enroller = Enroller(
+                domain = Fixtures.DOMAIN,
                 keys = Fixtures.KEYS,
-                redeem = RedeemClient(ApkStore.directClient(direct), onboarding.url("/onboarding/redeem").newBuilder().host("localhost").build()),
+                redeem = RedeemClient(idp.direct),
                 store = EnrollmentStore(file, FakeKeyWrapper()),
                 scope = scope,
                 onEnrolled = {},
@@ -139,21 +133,22 @@ class PanesOnDeviceTest {
             compose.setContent {
                 QitsTheme {
                     val enroll by enroller.state.collectAsState()
-                    Home(SessionState.SignedOut(), enroll, onEnroll = enroller::enroll)
+                    Home(SessionState.SignedOut(), enroll, onEnroll = enroller::enroll, onRegister = { registers++ })
                 }
             }
 
-            compose.onNodeWithText("Enroll").performScrollTo().assertIsNotEnabled()
-            compose.onNodeWithText("Device token or link").performScrollTo().performTextInput(Fixtures.TOKEN)
-            compose.onNodeWithText("Enroll").performScrollTo().assertIsEnabled().performClick()
+            compose.onNodeWithText("Connect").performScrollTo().assertIsNotEnabled()
+            compose.onNodeWithText("Link").performScrollTo().performTextInput(idp.link())
+            compose.onNodeWithText("Connect").performScrollTo().assertIsEnabled().performClick()
 
-            awaitText("Enrolled as pixel-8")
-            // Enrolled, and nobody signed in: the sign-in is next.
-            compose.onNode(hasText("Sign in") and hasClickAction()).performScrollTo().assertIsDisplayed()
-            assertTrue(onboarding.takeRequest().body!!.utf8().contains(Fixtures.TOKEN))
+            awaitText("Connected as pixel-8")
+            assertTrue(idp.server.takeRequest().body!!.utf8().contains(Fixtures.TOKEN))
+            // Connected, and the person has no account yet: making it is next.
+            compose.onNodeWithText("Create account").performScrollTo().performClick()
+            assertEquals(1, registers)
         } finally {
             scope.cancel()
-            onboarding.close()
+            idp.close()
             file.delete()
         }
     }

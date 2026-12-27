@@ -13,7 +13,7 @@ import okhttp3.HttpUrl
 sealed interface SignInState {
     data object Idle : SignInState
 
-    /** The WebView shows [request]'s authorize URL, through the tunnel. */
+    /** The WebView shows [request]'s URL, through the tunnel. */
     data class InProgress(val request: SignInRequest) : SignInState
 
     /** [request]'s callback came; its code is being exchanged. */
@@ -37,8 +37,9 @@ class SignIn(
     private val _state = MutableStateFlow<SignInState>(SignInState.Idle)
     val state: StateFlow<SignInState> = _state.asStateFlow()
 
-    fun begin(peerId: String) {
-        _state.value = SignInState.InProgress(SignInRequest.create(authorize, peerId))
+    /** With the token of an [invitation], the person makes their account first. */
+    fun begin(peerId: String, invitation: String? = null) {
+        _state.value = SignInState.InProgress(SignInRequest.create(authorize, peerId, invitation))
     }
 
     fun cancel() {

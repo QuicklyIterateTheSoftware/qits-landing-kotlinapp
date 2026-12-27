@@ -24,37 +24,43 @@ or connects outside the tunnel.
 
 ## Enrollment
 
-A phone joins the private network with a qits-onboarding **device token** (epic qits-2397, "Sign-in
-and enrollment", steps 1-3; the server side is qits-2749). Someone already inside mints it on the
-onboarding page, which shows it as a QR code of the redeem page's link.
+A phone joins the private network with a **link** of the idp (qits-5480; the server side is qits-5479,
+`qits-idp-goservice`): the one "Add device" on the Network access page shows as a QR code, or the one
+an invited person was sent.
 
-- **The token.** While not enrolled, the home pane shows `EnrollCard`: a field for the token, "Scan
-  QR code" and the device name. The field takes the link
-  `https://public.qits.<domain>/onboarding/?k=<key>#t=<token>` (the token is the fragment's `t`;
-  the `k` is not read, the token carries the same key), the older `…/onboarding/#t=<token>`, or a
-  bare token: `qits_onb_d_<key>~<43 base64url characters>`, where the key is the 135-character
-  download key `qk1.<kid>.<payload>.<sig>` (qits-5197), or, from before that, `qits_onb_d_<43
-  base64url characters>` without a key. Only a device token (`_d_`) enrolls; a person,
-  workstation or target token is refused on the phone with its kind, before anything is sent
-  (`enroll/EnrollmentToken.kt`). The scanner is zxing-android-embedded's `CaptureActivity`
-  (camera only, no Google Play Services); it asks for the camera when it opens.
+- **The link.** While not enrolled, the home pane shows `EnrollCard`: a field for the link, "Scan QR
+  code" and the device name. The link is `https://public.qits.<domain>[:port]/connect/?k=<key>#t=<token>`,
+  or `https://idp.qits.<domain>/idp/join/#t=<token>` from inside the network. It alone says where to
+  connect (`enroll/ConnectLink.kt`), so the public host can change without a new app; but only https,
+  and only a host of the domain this app was built for, or a made-up link could collect a token or put
+  the phone into another network. A bare token does not say where to connect and is refused, and so
+  are the tokens and links of qits-onboarding. The scanner is zxing-android-embedded's
+  `CaptureActivity` (camera only, no Google Play Services); it asks for the camera when it opens.
+- **Only a person connects the phone.** The app has no app link and no intent filter besides the
+  launcher's: neither another app nor a web page can hand it a link, nor take one meant for it. The
+  person scans or pastes it, and presses Connect (`JoinTest` holds the manifest to that). The field's
+  text is not in the saved instance state: an invitation's link is worth an admin account.
 - **The name** defaults to the phone's model as a DNS label (`Pixel 8 Pro` becomes `pixel-8-pro`)
   and must stay one: lower-case letters, digits and inner dashes, at most 63, network-access's rule.
-- **The redeem.** `Enroller` makes an X25519 key pair with the tunnel core's
-  `Tunnel.generateKeyPair()` and sends `{token, publicKey, name, client: "qits-app"}` to
-  `POST https://public.qits.<domain>/onboarding/redeem`, anonymously (no Authorization header),
-  with the token's download key as the header `Qits-Key` (the public host refuses a path that is
-  not open without one; a token without a key sends no such header, `EnrollmentToken.downloadKey`),
-  and directly (`ApkStore.directClient()`): there is no tunnel yet. A 201 is the tunnel answer
-  (`{peerId, tunnelIp, edge}`) plus `kind` and `next`; the app keeps the tunnel part. 403
-  (token-refused: used, expired, revoked or unknown) asks for a fresh token, 409 for another name,
-  503 says when to retry (`Retry-After`), and 400 shows the server's `detail`.
-- **The client.** The redeem says `client: "qits-app"`, so the peer is managed `CLIENT`: the app refreshes
+- **The join.** `Enroller` makes an X25519 key pair with the tunnel core's `Tunnel.generateKeyPair()`
+  and sends `{token, publicKey, name, client: "qits-app"}` to `<the link's path>/redeem`, anonymously
+  (no Authorization header), with the token's download key as the header `Qits-Key`, directly
+  (`ApkStore.directClient()`: there is no tunnel yet) and without following a redirect. The 201 is
+  `{connection, next}`; the app stores the connection as the tunnel core's JSON
+  (`TunnelJson.ofConnection`), exactly what network-access answers for the peer. A connection to a
+  network other than `qits-private` is not stored: it needs a newer app. The token belongs to the
+  first key that asked, so after a lost answer the app asks again with the same key pair, as long as
+  it runs. 403 (used, expired, revoked or unknown) asks for a new link; 409 says whether another
+  device used it, the name is taken or the phone was removed; 503 and 429 say when to retry.
+- **What is next.** `next.step` is `register` for an invitation: the token is kept, sealed like the
+  private key, and the home pane offers "Create account" ("Sign-in"). It is forgotten once somebody is
+  signed in. For a link of "Add device" the sign-in is next.
+- **The client.** The join says `client: "qits-app"`, so the peer is managed `CLIENT`: the app refreshes
   its own config (`TunnelRefresher`), nobody maintains it by hand.
 - **The key.** The private key never leaves the phone and is never logged, nor is the token.
   `EnrollmentStore` seals it with AES-256-GCM under a key in the Android Keystore (alias
   `qits-enrollment-wrap`, non-exportable, no user authentication) and writes one JSON file,
-  `noBackupFilesDir/enrollment.json`: peer id, name, tunnel JSON, IV and ciphertext. Android
+  `noBackupFilesDir/enrollment.json`: peer id, name, tunnel JSON, IV and ciphertext, and an open invitation's. Android
   Keystore cannot hold an X25519 key wireguard-go uses, hence the wrapping.
 - **The tunnel.** After the 201 is stored the enroller calls `TunnelController.credentialsChanged()`
   and the tunnel comes up as it does on every `onStart`. On every later start the controller reads
@@ -71,7 +77,8 @@ enrollment", steps 4-5; the idp side is qits-4184).
 - **The WebView, through the tunnel.** `SignInScreen` sets `androidx.webkit.ProxyController
   .setProxyOverride` (feature `PROXY_OVERRIDE`) to `127.0.0.1:<proxyPort>`, and only once that is
   applied opens the authorize URL; a new port (the tunnel restarted) sets it again, and leaving the
-  screen clears it. A Custom Tab cannot be used: it is the system browser, which does not see an
+  screen clears it. While the tunnel is down the page stays, hidden, and the proxy stays set: the
+  register page shows a new password once, and the person may be putting it into another app. A Custom Tab cannot be used: it is the system browser, which does not see an
   in-app tunnel. A WebView without `PROXY_OVERRIDE` says so and never loads the idp directly.
 - **The request** (`auth/Pkce.kt`): `GET https://idp.qits.<domain>/idp/authorize?client_id=qits-android
   &response_type=code&redirect_uri=http://127.0.0.1/qits-android/callback&code_challenge=<S256>
@@ -79,6 +86,11 @@ enrollment", steps 4-5; the idp side is qits-4184).
   are 32 random bytes each (43 base64url characters) and live only in memory. The redirect is
   exactly the one the idp admits for this client (no port); the idp binds the code and the refresh
   family to `peer_id`.
+- **The registration.** After an invitation "Create account" opens
+  `https://idp.qits.<domain>/idp/register?redirect=<that authorize path>#token=<token>` instead: the
+  person makes their account there and is signed in, and the page goes on to authorize. The token is
+  behind the `#`, so it is in no server's log. The address is the app's own; the `next.url` the join
+  answers is not opened.
 - **The callback.** Every URL the WebView is about to load goes to `SignIn.onNavigation` first
   (`shouldOverrideUrlLoading`, and `shouldInterceptRequest` and `onPageStarted` as a net): the
   redirect URI is never loaded. Its `state` must be the attempt's (compared in constant time), or
@@ -106,7 +118,7 @@ enrollment", steps 4-5; the idp side is qits-4184).
 
 ## Keeping the config current
 
-The redeem says `client: "qits-app"`, so the peer is managed `CLIENT`: nobody updates its config
+The join says `client: "qits-app"`, so the peer is managed `CLIENT`: nobody updates its config
 but the app, as the CLI does for its companion (`qits network-access status`). `TunnelRefresher`
 runs, with a session, on every start and every 15 minutes while the app is in front: its loop
 (`keepCurrent`) follows `TunnelController.inFront` (true from `onStart` to `onStop`, the tunnel's
@@ -125,13 +137,13 @@ bearer and through the tunnel:
 configuration, so on a real phone neither the REVOKED above nor the idp's `invalid_grant` gets
 through: both come through the tunnel. When a call fails in front, over a running tunnel whose last
 handshake is missing or older than three minutes, the app forgets what the panes read and says "The
-platform does not answer this phone", with Try again and Enroll again (which gives the enrollment
+platform does not answer this phone", with Try again and Connect again (which gives the enrollment
 up). It cannot tell a removed phone from one without a network, so it never drops the enrollment or
 the session by itself. The next answered call brings the panes back. Removed while it is in front, a
 phone notices at its next call after the three minutes, at the latest with the 15-minute refresh.
 
 A revoked or gone peer drops the enrollment and the session, takes the tunnel down, and the enroll
-card says "This phone's peer was revoked; enroll again." Anything else (a refusal, a 5xx, no
+card says "This phone was removed from the network. Connect it again with a new link." Anything else (a refusal, a 5xx, no
 tunnel, an answer for another peer or one that is no tunnel) keeps the current config, and the
 next interval tries again.
 
@@ -179,11 +191,10 @@ UI (`QitsUi`), and leaves the app with the Home key. It replaced the checks a pe
 
 ## Pacts
 
-`RedeemPactTest` (qits-onboarding-goservice, `redeemToken` in the state "an active device token to
-redeem from the qits app"), `PeerTunnelPactTest` (qits-network-access-service, `getPeer` and
+`PeerTunnelPactTest` (qits-network-access-service, `getPeer` and
 `getPeerTunnel` in "a device peer behind a gateway that routes the overlay"), `WorkPactTest`
 (qits-projects-goservice), `ReleasePactTest` (qits-release-service) and `IdpTokenPactTest`
-(`issueToken` in "an authorization code issued to the android app" and "an android app session to
+(`connectDevice` in "an open invitation that connects a device", and `issueToken` in "an authorization code issued to the android app" and "an android app session to
 refresh"), all from the providers' golden masters. The idp's provider name is `qits-idp-service`:
 qits-idp-goservice verifies every consumer's pact under it. pact-jvm names a file
 `<consumer>-<provider>.json`; the test task renames it to `pacts/qits-landing-kotlinapp_<provider>.json`.
@@ -209,11 +220,11 @@ idp ended the session). It never fails silently. A 403 (a bearer without a role 
 "The update failed: … HTTP 403".
 
 **The way back in.** A phone whose sign-in an old app broke cannot get the update that fixes it here.
-It gets the newest app from a new invitation: the onboarding page's Android link, which carries the
-invitation's download key (`https://public.qits.<domain>/artifacts/public/apk/qits-landing-kotlinapp/latest?k=<key>`),
+It gets the newest app from a new link of the idp: the page the link opens downloads it with the
+link's download key (`https://public.qits.<domain>/artifacts/public/apk/qits-landing-kotlinapp/latest?k=<key>`),
 opened on the phone, installs over the old app (same signing key, so enrollment and files stay);
-the person then signs in again, or enrolls with that invitation if the phone has to join again. Ask
-someone inside for the invitation (the onboarding page mints it).
+the person then signs in again, or connects with that link if the phone has to join again. Ask
+someone inside for the link ("Add device" on the Network access page).
 
 When `versionCode` is above `BuildConfig.VERSION_CODE` the home pane offers the update; on yes the
 app downloads `url`. The newest version can change between the two reads: an `ETag` that is not the
@@ -283,6 +294,9 @@ their JUnit XML to `target/surefire-reports/TEST-connectedDebugAndroidTest-<n>.x
 release's `submit reports` counts them with the unit tests. With a device attached:
 `gradle connectedDebugAndroidTest`.
 
+`JoinTest` (JVM) walks a new phone from the link to a signed-in session over the app's own parts, with
+stand-ins for the idp (`FakeIdp`), the tunnel core and the WebView.
+
 `PanesOnDeviceTest` (qits-4205) walks through the enrollment entry, the sign-in entry and both panes
 against `FakeEstate` (`app/src/sharedTest`, which the JVM's `PanesTest` uses too): the app's own
 client with its tunnel controller, but a fake tunnel core whose proxy (`ConnectProxy`) leads every
@@ -308,7 +322,7 @@ and the platform's `sign apk` step signs it with the estate's key before it goes
 from which `https://registry.qits.<domain>/artifacts/apk/qits-landing-kotlinapp/latest.json` serves
 the newest version to a signed-in phone ("Self-update"), and the public prefix
 `https://public.qits.<domain>/artifacts/public/apk/qits-landing-kotlinapp/latest` to a phone that
-has an invitation's key.
+has a link's key.
 
 Pacts (consumer `qits-landing-kotlinapp`) go to `pacts/` at the repository root and are committed,
 then declared under `contracts.pacts` in `release.yml`.

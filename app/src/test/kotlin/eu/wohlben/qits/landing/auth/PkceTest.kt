@@ -47,6 +47,23 @@ class PkceTest {
     }
 
     @Test
+    fun `an invitation registers first, on the app's own idp, its token only behind the hash`() {
+        val request = SignInRequest.create(AndroidClient.authorizeUrl("wohlben.eu"), "00000000-0000-4000-8000-000000000001", "the~token")
+
+        assertEquals("https://idp.qits.wohlben.eu/idp/register", request.url.newBuilder().query(null).fragment(null).build().toString())
+        assertEquals("token=the~token", request.url.fragment)
+        assertEquals(setOf("redirect"), request.url.queryParameterNames)
+        assertFalse(request.url.encodedQuery!!.contains("the~token"))
+        // The page goes there once the person is registered: this attempt's authorize URL.
+        val then = request.url.resolve(request.url.queryParameter("redirect")!!)!!
+        assertEquals("/idp/authorize", then.encodedPath)
+        assertEquals(request.state, then.queryParameter("state"))
+        assertEquals("http://127.0.0.1/qits-android/callback", then.queryParameter("redirect_uri"))
+        assertEquals(Pkce.challenge(request.verifier), then.queryParameter("code_challenge"))
+        assertFalse(request.toString().contains("the~token"))
+    }
+
+    @Test
     fun `the token endpoint is the idp's`() {
         assertEquals("https://idp.qits.wohlben.eu/idp/token".toHttpUrl(), AndroidClient.tokenUrl("wohlben.eu"))
     }

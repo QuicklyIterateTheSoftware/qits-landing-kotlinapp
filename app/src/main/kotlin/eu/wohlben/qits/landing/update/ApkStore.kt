@@ -59,9 +59,12 @@ object ApkStore {
     fun latestJsonUrl(domain: String): HttpUrl =
         "https://registry.qits.$domain/artifacts/apk/$APK_NAME/latest.json".toHttpUrl()
 
-    /** A client that uses no proxy of any kind, not even the system's: for the public host (the redeem). */
+    /**
+     * A client that uses no proxy of any kind, not even the system's: for the join. It follows no
+     * redirect, which would send the token on to another address.
+     */
     fun directClient(base: OkHttpClient = OkHttpClient()): OkHttpClient =
-        base.newBuilder().proxy(Proxy.NO_PROXY).build()
+        base.newBuilder().proxy(Proxy.NO_PROXY).followRedirects(false).build()
 }
 
 /** A 401 of the store: the bearer was refused even after a renewal, so the person must sign in again. */

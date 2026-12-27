@@ -65,7 +65,7 @@ fun QitsUi(app: QitsApp) {
     }
     if (request != null) {
         SignInScreen(
-            authorizeUrl = request.url.toString(),
+            url = request.url.toString(),
             proxyPort = (tunnel as? TunnelController.State.Up)?.proxyPort,
             exchanging = signIn is SignInState.Exchanging,
             onNavigation = app.signIn::onNavigation,
@@ -84,7 +84,8 @@ fun QitsUi(app: QitsApp) {
             onEnroll = app.enroller::enroll,
             session = session,
             signIn = signIn,
-            onSignIn = { (enroll as? EnrollState.Enrolled)?.let { app.signIn.begin(it.peerId) } },
+            onSignIn = { app.beginSignIn(register = false) },
+            onRegister = { app.beginSignIn(register = true) },
             onSignOut = { app.scope.launch(Dispatchers.IO) { app.session.signOut() } },
             onAcceptUpdate = app.selfUpdate::accept,
             onDismissUpdate = app.selfUpdate::dismiss,

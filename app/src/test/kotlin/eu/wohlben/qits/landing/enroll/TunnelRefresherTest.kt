@@ -207,8 +207,9 @@ class TunnelRefresherTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         var unenrolled = 0
         val enroller = Enroller(
+            domain = Fixtures.DOMAIN,
             keys = Fixtures.KEYS,
-            redeem = RedeemClient(ApkStore.directClient(OkHttpClient()), server.url("/onboarding/redeem")),
+            redeem = RedeemClient(ApkStore.directClient(OkHttpClient())),
             store = store,
             scope = scope,
             onEnrolled = {},
@@ -228,8 +229,9 @@ class TunnelRefresherTest {
     fun `an enrollment the person gives up is dropped with its session`() {
         var unenrolled = 0
         val enroller = Enroller(
+            domain = Fixtures.DOMAIN,
             keys = Fixtures.KEYS,
-            redeem = RedeemClient(ApkStore.directClient(OkHttpClient()), server.url("/onboarding/redeem")),
+            redeem = RedeemClient(ApkStore.directClient(OkHttpClient())),
             store = store,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
             onEnrolled = {},

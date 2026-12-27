@@ -68,7 +68,7 @@ open class QitsApp : Application() {
     lateinit var enrollment: EnrollmentStore
         private set
 
-    /** Enrolls the phone with a device token: redeemed directly, never through the tunnel. */
+    /** Connects the phone with the idp's link: redeemed directly, never through the tunnel. */
     lateinit var enroller: Enroller
         private set
 
@@ -78,6 +78,16 @@ open class QitsApp : Application() {
      */
     lateinit var session: AuthSession
         private set
+
+    /**
+     * Opens the idp's page: to register with the invitation the phone joined with, or to sign in.
+     * Off the main thread: it opens the sealed token.
+     */
+    fun beginSignIn(register: Boolean) {
+        scope.launch {
+            enrollment.load()?.let { signIn.begin(it.peerId, if (register) it.invitation else null) }
+        }
+    }
 
     /** The proxied WebView sign-in with client `qits-android`, bound to the enrolled peer. */
     lateinit var signIn: SignIn
@@ -142,8 +152,9 @@ open class QitsApp : Application() {
         authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
         signIn = SignIn(session, AndroidClient.authorizeUrl(info.domain), scope, log)
         enroller = Enroller(
+            domain = info.domain,
             keys = GomobileKeyPairGenerator,
-            redeem = RedeemClient(direct, RedeemClient.url(info.domain)),
+            redeem = RedeemClient(direct),
             store = enrollment,
             scope = scope,
             onEnrolled = {
@@ -185,7 +196,10 @@ open class QitsApp : Application() {
         )
         // The next session may be another person's: nothing read in this one stays.
         scope.launch {
-            session.state.collect { if (it is SessionState.SignedOut) panes.clear() }
+            session.state.collect {
+                if (it is SessionState.SignedOut) panes.clear()
+                if (it == SessionState.SignedIn) enroller.registered()
+            }
         }
         // Nor while the edge is silent: the phone may have been removed.
         scope.launch {

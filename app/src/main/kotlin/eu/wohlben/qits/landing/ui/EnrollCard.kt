@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -30,21 +31,22 @@ import eu.wohlben.qits.landing.enroll.EnrollFailure
 import eu.wohlben.qits.landing.enroll.EnrollState
 
 /**
- * Enrollment on the home pane while the phone is not enrolled: the device token, pasted or scanned
- * from the redeem page's QR (zxing's embedded scanner, no Google Play Services), the peer name
- * (the phone's model by default), and Enroll.
+ * Enrollment on the home pane while the phone is not enrolled: the idp's link, pasted or scanned from
+ * its QR code (zxing's embedded scanner, no Google Play Services), the peer name (the phone's model by
+ * default), and Connect. Nothing but the person fills the field and presses it.
  */
 @Composable
 fun EnrollCard(
     state: EnrollState,
     defaultName: String,
-    onEnroll: (token: String, name: String) -> Unit,
+    onEnroll: (link: String, name: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var token by rememberSaveable { mutableStateOf("") }
+    // Not saveable: Android would keep the link, which is worth an account, outside the app.
+    var link by remember { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf(defaultName) }
     val scan = rememberLauncherForActivityResult(ScanContract()) { result ->
-        result.contents?.let { token = it.trim() }
+        result.contents?.let { link = it.trim() }
     }
     val busy = state == EnrollState.Enrolling
     Card(modifier = modifier.fillMaxWidth().padding(vertical = 16.dp)) {
@@ -52,9 +54,9 @@ fun EnrollCard(
             Text(text = stringResource(R.string.enroll_title), style = MaterialTheme.typography.titleMedium)
             Text(text = stringResource(R.string.enroll_explain), style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(
-                value = token,
-                onValueChange = { token = it },
-                label = { Text(stringResource(R.string.enroll_token)) },
+                value = link,
+                onValueChange = { link = it },
+                label = { Text(stringResource(R.string.enroll_link)) },
                 singleLine = true,
                 enabled = !busy,
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
@@ -91,7 +93,7 @@ fun EnrollCard(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onEnroll(token, name) }, enabled = !busy && token.isNotBlank()) {
+                Button(onClick = { onEnroll(link, name) }, enabled = !busy && link.isNotBlank()) {
                     Text(stringResource(if (busy) R.string.enroll_busy else R.string.enroll_accept))
                 }
             }
@@ -101,11 +103,14 @@ fun EnrollCard(
 
 @Composable
 private fun failureText(reason: EnrollFailure): String = when (reason) {
-    EnrollFailure.NoToken -> stringResource(R.string.enroll_failed_no_token)
-    EnrollFailure.NotAToken -> stringResource(R.string.enroll_failed_not_a_token)
-    is EnrollFailure.WrongKind -> stringResource(R.string.enroll_failed_wrong_kind, reason.kind.label)
+    EnrollFailure.NoLink -> stringResource(R.string.enroll_failed_no_link)
+    EnrollFailure.NotALink -> stringResource(R.string.enroll_failed_not_a_link)
+    is EnrollFailure.OtherPlatform -> stringResource(R.string.enroll_failed_other_platform, reason.host)
     EnrollFailure.BadName -> stringResource(R.string.enroll_failed_bad_name)
     EnrollFailure.TokenRefused -> stringResource(R.string.enroll_failed_refused)
+    EnrollFailure.UsedByAnother -> stringResource(R.string.enroll_failed_used_by_another)
+    EnrollFailure.Removed -> stringResource(R.string.enroll_failed_removed)
+    EnrollFailure.UnknownNetwork -> stringResource(R.string.enroll_failed_unknown_network)
     EnrollFailure.NameTaken -> stringResource(R.string.enroll_failed_name_taken)
     is EnrollFailure.TryAgain -> reason.retryAfterSeconds?.let { stringResource(R.string.enroll_failed_try_again_after, it) }
         ?: stringResource(R.string.enroll_failed_try_again)

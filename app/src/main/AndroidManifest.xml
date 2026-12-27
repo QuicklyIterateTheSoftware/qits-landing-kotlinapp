@@ -9,8 +9,8 @@
     <!-- Without it Android asks for a confirmation at every self-update. Granted at install, no
          question asked; Android 10 and 11 ignore it. -->
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
-    <!-- Enrollment: scanning the device token's QR code (zxing's embedded scanner asks at the scan).
-         A phone without a camera pastes the token instead. -->
+    <!-- Enrollment: scanning the link's QR code (zxing's embedded scanner asks at the scan).
+         A phone without a camera pastes the link instead. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature
         android:name="android.hardware.camera"
@@ -23,8 +23,12 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.QitsLanding">
+        <!-- No intent filter takes a link: no other app and no web page may connect the phone, and none
+             can take a link that was meant for this app. A person scans or pastes it (qits-5480).
+             Turning the phone keeps the activity: the sign-in's page may show a password only once. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
