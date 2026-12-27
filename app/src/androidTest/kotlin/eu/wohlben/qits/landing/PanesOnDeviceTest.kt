@@ -131,11 +131,11 @@ class PanesOnDeviceTest {
             }
         }
 
-        compose.onNodeWithText("ask for a new link", substring = true).performScrollTo().assertExists()
-        compose.onNodeWithText("Connect again").performScrollTo().performClick()
-        assertEquals(0, again)
-        compose.onNodeWithText("Give up and connect again").performClick()
-        assertEquals(1, again)
+        compose.onNodeWithText(compose.activity.getString(R.string.sign_in_cut_off)).performScrollTo().assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.edge_silent_enroll)).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(0, again) }
+        compose.onNodeWithText(compose.activity.getString(R.string.edge_silent_confirm)).performClick()
+        compose.runOnIdle { assertEquals(1, again) }
     }
 
     @Test
@@ -165,11 +165,11 @@ class PanesOnDeviceTest {
             compose.onNodeWithText("Link").performScrollTo().performTextInput(idp.link())
             compose.onNodeWithText("Connect").performScrollTo().assertIsEnabled().performClick()
 
-            awaitText("Connected as pixel-8")
+            awaitText(compose.activity.getString(R.string.enrolled_as, "pixel-8"))
             assertTrue(idp.server.takeRequest().body!!.utf8().contains(Fixtures.TOKEN))
             // Connected, and the person has no account yet: making it is next.
             compose.onNodeWithText("Create account").performScrollTo().performClick()
-            assertEquals(1, registers)
+            compose.runOnIdle { assertEquals(1, registers) }
         } finally {
             scope.cancel()
             idp.close()

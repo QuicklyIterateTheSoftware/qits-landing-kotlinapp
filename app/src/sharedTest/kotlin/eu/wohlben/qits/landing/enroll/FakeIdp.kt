@@ -18,14 +18,14 @@ class FakeIdp : AutoCloseable {
     val server = MockWebServer().apply {
         useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory())
         protocols = listOf(Protocol.HTTP_1_1)
-        start(InetAddress.getLoopbackAddress(), 0)
+        start(LOOPBACK, 0)
     }
 
     /** Trusts the certificate and finds every name here. */
     val client: OkHttpClient = OkHttpClient.Builder()
         .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager)
         .dns(object : Dns {
-            override fun lookup(hostname: String): List<InetAddress> = listOf(InetAddress.getLoopbackAddress())
+            override fun lookup(hostname: String): List<InetAddress> = listOf(LOOPBACK)
         })
         .build()
 
@@ -42,4 +42,9 @@ class FakeIdp : AutoCloseable {
     )
 
     override fun close() = server.close()
+
+    private companion object {
+        /** By its address: the loopback address of Android is ::1. */
+        val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+    }
 }

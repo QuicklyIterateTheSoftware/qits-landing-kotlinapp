@@ -225,7 +225,7 @@ class AppOnDeviceTest {
         estate.peerStatus = "REVOKED"
         toFront(app)
 
-        awaitText("This phone's peer was revoked")
+        awaitText(context.getString(R.string.enroll_failed_peer_revoked))
         assertNothingFromBefore(app)
     }
 
@@ -239,13 +239,13 @@ class AppOnDeviceTest {
         estate.dropPeer()
         toFront(app)
 
-        awaitText("The platform does not answer this phone")
+        awaitText(context.getString(R.string.edge_silent_title))
         compose.onNodeWithText(TITLE).assertDoesNotExist()
         await("what was read is forgotten") { app.panes.board.value.value == null }
 
-        compose.onNodeWithText("Connect again").performClick()
-        compose.onNodeWithText("Give up and connect again").performClick()
-        awaitText("Connect this phone")
+        compose.onNodeWithText(context.getString(R.string.edge_silent_enroll)).performClick()
+        compose.onNodeWithText(context.getString(R.string.edge_silent_confirm)).performClick()
+        awaitText(context.getString(R.string.enroll_title))
         assertNothingFromBefore(app)
     }
 
@@ -270,7 +270,7 @@ class AppOnDeviceTest {
         await("the tunnel is up") { app.tunnel.state.value is TunnelController.State.Up }
 
         // This edge never answers, as for a phone that was removed: the real core says so.
-        awaitText("The platform does not answer this phone", 40_000)
+        awaitText(context.getString(R.string.edge_silent_title), 40_000)
         assertEquals("silence ends no session", SessionState.SignedIn, app.session.state.value)
     }
 
