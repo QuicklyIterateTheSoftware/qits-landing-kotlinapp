@@ -49,7 +49,9 @@ an invited person was sent.
   (`TunnelJson.ofConnection`), exactly what network-access answers for the peer. A connection to a
   network other than `qits-private` is not stored: it needs a newer app. The token belongs to the
   first key that asked, so after a lost answer the app asks again with the same key pair: it is
-  kept, sealed, in `noBackupFilesDir/joining.json` until the answer, with the token's hash. 403 (used, expired, revoked or unknown) asks for a new link; 409 says whether another
+  kept, sealed, in `noBackupFilesDir/joining.json` until the phone is connected, with the token's hash
+  (the last 5 links' side by side). A refused token keeps its pair, since the public host refuses every
+  token while its page is closed. 403 (used, expired, revoked or unknown) asks for a new link; 409 says whether another
   device used it, the name is taken or the phone was removed; 503 and 429 say when to retry.
 - **What is next.** `next.step` is `register` for an invitation: the token is kept, sealed like the
   private key, and the home pane offers "Create account" ("Sign-in"). It is forgotten once somebody is

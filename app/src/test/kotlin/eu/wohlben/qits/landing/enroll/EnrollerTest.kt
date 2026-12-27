@@ -174,15 +174,24 @@ class EnrollerTest {
         for (secret in listOf("private-1", Fixtures.TOKEN, Fixtures.TOKEN.substringAfter('~'))) {
             assertFalse(joining.readText().contains(secret), secret)
         }
-        // A refusal is an answer: the pair goes, and another link gets another one.
-        idp.answer(403, """{"code":"token-refused"}""")
-        assertEquals("public-1", attempt())
-        assertFalse(joining.exists())
+        // The public host answers 401 while its page is closed: the token may still be the key's.
+        for (refused in listOf(401, 403)) {
+            idp.answer(refused, """{"code":"token-refused"}""")
+            assertEquals("public-1", attempt())
+        }
+        // Another link gets another pair, and the first keeps its own.
         idp.answer(500, "")
         assertEquals("public-2", attempt(Fixtures.TOKEN + "2"))
-        idp.answer(201, Fixtures.connected())
+        idp.answer(500, "")
+        assertEquals("public-1", attempt())
+        // A final answer drops that link's pair alone.
+        idp.answer(409, """{"code":"used-by-another-device"}""")
         assertEquals("public-2", attempt(Fixtures.TOKEN + "2"))
-        assertEquals("private-2", store.load()!!.privateKey)
+        idp.answer(500, "")
+        assertEquals("public-3", attempt(Fixtures.TOKEN + "2"))
+        idp.answer(201, Fixtures.connected())
+        assertEquals("public-1", attempt())
+        assertEquals("private-1", store.load()!!.privateKey)
         assertFalse(joining.exists())
     }
 

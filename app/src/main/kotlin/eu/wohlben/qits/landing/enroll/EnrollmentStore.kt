@@ -97,34 +97,46 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
         if (stored.invitationCiphertext != null) write(stored.copy(invitationIv = null, invitationCiphertext = null))
     }
 
-    /** Keeps [pair] for the join with [token], sealed, until its answer: the token belongs to the first key that asks. */
+    /**
+     * Keeps [pair] for the join with [token], sealed, until its answer: the token belongs to the first
+     * key that asks. The last few links have theirs side by side, so trying another one loses none.
+     */
     @Synchronized
-    fun saveJoining(token: String, pair: WireGuardKeyPair) {
-        val joining = json.encodeToString(Joining.serializer(), Joining(hash(token), pair.privateKey, pair.publicKey))
-        val sealed = wrapper.seal(joining.toByteArray(Charsets.UTF_8))
-        val stored = SealedJoining(B64.encodeToString(sealed.iv), B64.encodeToString(sealed.ciphertext))
-        write(joiningFile, json.encodeToString(SealedJoining.serializer(), stored))
-    }
+    fun saveJoining(token: String, pair: WireGuardKeyPair) =
+        writeJoining((readJoining() + Joining(hash(token), pair.privateKey, pair.publicKey)).takeLast(MAX_JOINING))
 
     /** The key pair that asked with [token] and got no answer, or null. */
     @Synchronized
-    fun joining(token: String): WireGuardKeyPair? {
-        if (!joiningFile.isFile) return null
-        return try {
-            val sealed = json.decodeFromString<SealedJoining>(joiningFile.readText())
-            val opened = wrapper.open(Sealed(B64D.decode(sealed.iv), B64D.decode(sealed.ciphertext)))
-            json.decodeFromString<Joining>(String(opened, Charsets.UTF_8))
-                .takeIf { it.tokenHash == hash(token) }
-                ?.let { WireGuardKeyPair(it.privateKey, it.publicKey) }
-        } catch (e: Exception) {
-            log("enrollment: the key of the last attempt cannot be opened (${e.javaClass.simpleName})")
-            null
-        }
-    }
+    fun joining(token: String): WireGuardKeyPair? =
+        readJoining().find { it.tokenHash == hash(token) }?.let { WireGuardKeyPair(it.privateKey, it.publicKey) }
 
+    /** Forgets the key pair of [token], which joins nothing any more. */
+    @Synchronized
+    fun dropJoining(token: String) = writeJoining(readJoining().filter { it.tokenHash != hash(token) })
+
+    /** Forgets them all: the phone is connected. */
     @Synchronized
     fun clearJoining() {
         joiningFile.delete()
+    }
+
+    private fun readJoining(): List<Joining> {
+        if (!joiningFile.isFile) return emptyList()
+        return try {
+            val sealed = json.decodeFromString<SealedJoining>(joiningFile.readText())
+            val opened = wrapper.open(Sealed(B64D.decode(sealed.iv), B64D.decode(sealed.ciphertext)))
+            json.decodeFromString<List<Joining>>(String(opened, Charsets.UTF_8))
+        } catch (e: Exception) {
+            log("enrollment: the keys of the last attempts cannot be opened (${e.javaClass.simpleName})")
+            emptyList()
+        }
+    }
+
+    private fun writeJoining(joining: List<Joining>) {
+        if (joining.isEmpty()) return clearJoining()
+        val sealed = wrapper.seal(json.encodeToString(joining).toByteArray(Charsets.UTF_8))
+        val stored = SealedJoining(B64.encodeToString(sealed.iv), B64.encodeToString(sealed.ciphertext))
+        write(joiningFile, json.encodeToString(SealedJoining.serializer(), stored))
     }
 
     private fun hash(token: String): String =
@@ -192,6 +204,9 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     }
 
     private companion object {
+        /** How many unanswered links keep their key pair. */
+        const val MAX_JOINING = 5
+
         val B64: Base64.Encoder = Base64.getEncoder()
         val B64D: Base64.Decoder = Base64.getDecoder()
     }

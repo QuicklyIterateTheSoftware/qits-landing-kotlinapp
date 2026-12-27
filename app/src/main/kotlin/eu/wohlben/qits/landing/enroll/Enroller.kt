@@ -141,8 +141,10 @@ class Enroller(
             }
             val result = redeem.redeem(link, pair.publicKey, peerName)
             when (result) {
-                RedeemResult.TokenRefused, RedeemResult.UsedByAnother, RedeemResult.Removed ->
-                    withContext(Dispatchers.IO) { store.clearJoining() }
+                // Not on TokenRefused: the public host says that too while its page is closed, and the
+                // token may still be this key's.
+                RedeemResult.UsedByAnother, RedeemResult.Removed ->
+                    withContext(Dispatchers.IO) { store.dropJoining(link.token) }
                 else -> Unit
             }
             when (result) {
