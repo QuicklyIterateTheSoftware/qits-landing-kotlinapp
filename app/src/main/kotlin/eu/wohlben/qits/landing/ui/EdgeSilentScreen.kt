@@ -21,20 +21,25 @@ import eu.wohlben.qits.landing.R
 
 /**
  * In place of the panes while the edge does not answer (`EdgeWatch`): the phone is offline, or it was
- * removed on the network-access page, and the app cannot tell which. Enrolling again gives the
- * enrollment up, so it asks once more.
+ * removed on the network-access page, and the app cannot tell which.
  */
 @Composable
 fun EdgeSilentScreen(reading: Boolean, onRetry: () -> Unit, onEnrollAgain: () -> Unit) {
-    var confirming by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(text = stringResource(R.string.edge_silent_title), style = MaterialTheme.typography.titleLarge)
         Text(text = stringResource(R.string.edge_silent_explain), style = MaterialTheme.typography.bodyMedium)
         Button(onClick = onRetry, enabled = !reading) {
             Text(stringResource(if (reading) R.string.edge_silent_trying else R.string.retry))
         }
-        TextButton(onClick = { confirming = true }) { Text(stringResource(R.string.edge_silent_enroll)) }
+        ConnectAgain(onEnrollAgain)
     }
+}
+
+/** Gives the enrollment up, to connect with a new link: asks once more first. */
+@Composable
+fun ConnectAgain(onEnrollAgain: () -> Unit) {
+    var confirming by remember { mutableStateOf(false) }
+    TextButton(onClick = { confirming = true }) { Text(stringResource(R.string.edge_silent_enroll)) }
     if (confirming) {
         AlertDialog(
             onDismissRequest = { confirming = false },

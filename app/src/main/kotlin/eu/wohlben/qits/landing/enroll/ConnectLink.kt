@@ -6,15 +6,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /** What the person scanned or pasted to connect this phone. */
 sealed interface LinkInput {
     /**
-     * The idp's link: the page `https://<host>/connect/?k=<key>#t=<token>`, or `…/idp/join/#t=<token>`
-     * on the private network. [redeem] is beside that page. A [token] of an invitation is worth an
+     * The idp's link: the page `https://qits.public.<domain>[:port]/connect/?k=<key>#t=<token>`, or
+     * `https://idp.qits.<domain>/idp/join/#t=<token>` on the private network. [redeem] is beside that page. A [token] of an invitation is worth an
      * admin account: never log it, nor put it into an address.
      */
     class Link(val token: String, val downloadKey: String, val redeem: HttpUrl) : LinkInput {
         override fun toString(): String = "Link(redeem=$redeem, token=<redacted>)"
     }
 
-    /** A link of the right form to [host], which is not of the platform this app was built for. */
+    /** A link of the right form to [host], which is not where the platform this app was built for connects devices. */
     data class OtherPlatform(val host: String) : LinkInput
 
     /** No such link: a bare token too, since it does not say where to connect. */
@@ -25,9 +25,9 @@ sealed interface LinkInput {
 }
 
 /**
- * Reads the idp's link (qits-5480). It alone says where to connect: the public host and its port can
- * change without a new app. But the token goes only to a host of the app's own platform, over https, so
- * a made-up link cannot collect it, nor put the phone into somebody else's network.
+ * Reads the idp's link (qits-5480). The token goes only to the two pages of the app's own platform,
+ * over https and on any port: a made-up link cannot collect it, nor put the phone into somebody else's
+ * network, and no other host below the domain (a workspace's, say) gets it either.
  *
  * No other app and no web page can hand the app a link: it has no intent filter for one. A person scans
  * or pastes it, and presses Connect.
@@ -43,10 +43,15 @@ object ConnectLink {
         val page = text.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return LinkInput.Invalid
         val token = page.fragment.orEmpty().split('&').firstOrNull { it.startsWith("t=") }?.removePrefix("t=")
         val match = token?.let(TOKEN_FORM::matchEntire) ?: return LinkInput.Invalid
-        if (page.host != domain && !page.host.endsWith(".$domain")) return LinkInput.OtherPlatform(page.host)
+        val path = when (page.host) {
+            "qits.public.$domain" -> "/connect"
+            "idp.qits.$domain" -> "/idp/join"
+            else -> return LinkInput.OtherPlatform(page.host)
+        }
+        if (page.encodedPath.trimEnd('/') != path) return LinkInput.Invalid
         val redeem = page.newBuilder()
             .username("").password("")
-            .encodedPath(page.encodedPath.trimEnd('/') + "/redeem")
+            .encodedPath("$path/redeem")
             .query(null)
             .fragment(null)
             .build()

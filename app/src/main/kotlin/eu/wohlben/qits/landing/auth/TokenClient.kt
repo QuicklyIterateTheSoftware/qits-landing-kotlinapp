@@ -25,6 +25,9 @@ sealed interface TokenResult {
     /** Any other OAuth error the idp named (`invalid_request`, `invalid_client`, ...). */
     data class Refused(val error: String, val description: String?) : TokenResult
 
+    /** HTTP 403: the platform does not let this phone in. */
+    data object Forbidden : TokenResult
+
     /** No answer, or one the app does not understand: try again later. */
     data class Failed(val reason: String) : TokenResult
 }
@@ -63,6 +66,7 @@ class TokenClient(private val client: OkHttpClient, private val url: HttpUrl) {
                 when {
                     response.code == 200 -> issued(text)
                     response.code in 400..401 -> refused(text, response.code)
+                    response.code == 403 -> TokenResult.Forbidden
                     else -> TokenResult.Failed("the idp's token endpoint answered HTTP ${response.code}")
                 }
             }

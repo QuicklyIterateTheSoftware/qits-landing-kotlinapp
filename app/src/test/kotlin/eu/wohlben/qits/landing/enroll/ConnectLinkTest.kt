@@ -15,9 +15,9 @@ class ConnectLinkTest {
 
     @Test
     fun `the public link says where to join, with which token and key`() {
-        val link = link("  https://public.qits.wohlben.eu:8443/connect/?k=${Fixtures.KEY}#t=$token\n")
+        val link = link("  https://qits.public.wohlben.eu:8443/connect/?k=${Fixtures.KEY}#t=$token\n")
 
-        assertEquals("https://public.qits.wohlben.eu:8443/connect/redeem", link.redeem.toString())
+        assertEquals("https://qits.public.wohlben.eu:8443/connect/redeem", link.redeem.toString())
         assertEquals(token, link.token)
         assertEquals(Fixtures.KEY, link.downloadKey)
     }
@@ -30,10 +30,14 @@ class ConnectLinkTest {
 
     @Test
     fun `a link to another platform is named and never used`() {
-        for (host in listOf("wohlben.eu.evil.example", "evilwohlben.eu", "public.qits.example.org")) {
+        for (host in listOf("wohlben.eu.evil.example", "evilwohlben.eu", "qits.public.example.org")) {
             assertEquals(LinkInput.OtherPlatform(host), parse("https://$host/connect/#t=$token"))
         }
-        assertEquals(LinkInput.OtherPlatform("evil.example"), parse("https://public.qits.wohlben.eu@evil.example/connect/#t=$token"))
+        assertEquals(LinkInput.OtherPlatform("evil.example"), parse("https://qits.public.wohlben.eu@evil.example/connect/#t=$token"))
+        // Below the domain too, only the platform's own two hosts connect devices.
+        for (host in listOf("wohlben.eu", "ws-7.anything.wohlben.eu", "nodes.public.wohlben.eu", "public.qits.wohlben.eu", "qits.public.wohlben.eu.")) {
+            assertEquals(LinkInput.OtherPlatform(host), parse("https://$host/connect/#t=$token"))
+        }
         // A name before the host goes nowhere either.
         assertEquals("https://idp.qits.wohlben.eu/idp/join/redeem", link("https://a:b@idp.qits.wohlben.eu/idp/join/#t=$token").redeem.toString())
     }
@@ -45,14 +49,17 @@ class ConnectLinkTest {
             "hello",
             token,
             old,
-            "https://public.qits.wohlben.eu/onboarding/?k=${Fixtures.KEY}#t=$old",
-            "http://public.qits.wohlben.eu/connect/#t=$token",
-            "ftp://public.qits.wohlben.eu/connect/#t=$token",
-            "https://public.qits.wohlben.eu/connect/",
-            "https://public.qits.wohlben.eu/connect/?t=$token",
-            "https://public.qits.wohlben.eu/connect/#t=nonsense",
-            "https://public.qits.wohlben.eu/connect/#t=${token.replace("qk1.", "qk2.")}",
-            "https://public.qits.wohlben.eu/connect/#t=${token.substringBefore('~')}~",
+            "https://qits.public.wohlben.eu/onboarding/?k=${Fixtures.KEY}#t=$old",
+            "http://qits.public.wohlben.eu/connect/#t=$token",
+            "ftp://qits.public.wohlben.eu/connect/#t=$token",
+            "https://qits.public.wohlben.eu/connect/",
+            "https://qits.public.wohlben.eu/another/path#t=$token",
+            "https://qits.public.wohlben.eu/idp/join/#t=$token",
+            "https://idp.qits.wohlben.eu/connect/#t=$token",
+            "https://qits.public.wohlben.eu/connect/?t=$token",
+            "https://qits.public.wohlben.eu/connect/#t=nonsense",
+            "https://qits.public.wohlben.eu/connect/#t=${token.replace("qk1.", "qk2.")}",
+            "https://qits.public.wohlben.eu/connect/#t=${token.substringBefore('~')}~",
         )) {
             assertEquals(LinkInput.Invalid, parse(input), input)
         }
@@ -61,7 +68,7 @@ class ConnectLinkTest {
 
     @Test
     fun `a parsed link never prints its token`() {
-        val printed = link("https://public.qits.wohlben.eu/connect/?k=${Fixtures.KEY}#t=$token").toString()
+        val printed = link("https://qits.public.wohlben.eu/connect/?k=${Fixtures.KEY}#t=$token").toString()
 
         assertFalse(printed.contains(Fixtures.KEY))
         assertFalse(printed.contains(token.substringAfter('~')))

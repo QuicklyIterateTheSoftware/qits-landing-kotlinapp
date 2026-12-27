@@ -21,6 +21,12 @@ sealed interface SignInState {
 
     /** The last attempt failed; the home pane shows why and offers sign-in again. */
     data class Failed(val reason: String) : SignInState
+
+    /**
+     * The idp refused this phone (403) or does not answer it: its invitation may have ended, or it was
+     * removed. Silence is also what a phone without a network sees, so the person decides.
+     */
+    data object CutOff : SignInState
 }
 
 /**
@@ -44,6 +50,14 @@ class SignIn(
 
     fun cancel() {
         _state.value = SignInState.Idle
+    }
+
+    /** The page itself could not be loaded, over a running tunnel: [status] is its HTTP status, null without an answer. */
+    fun onPageFailed(status: Int?) {
+        val inProgress = _state.value as? SignInState.InProgress ?: return
+        if ((status == null || status == 403) && _state.compareAndSet(inProgress, SignInState.CutOff)) {
+            log("sign-in: the page answered ${status ?: "nothing"}")
+        }
     }
 
     /**
@@ -77,6 +91,7 @@ class SignIn(
             is TokenResult.Issued -> SignInState.Idle
             is TokenResult.InvalidGrant -> SignInState.Failed(result.description ?: "the sign-in code was refused")
             is TokenResult.Refused -> SignInState.Failed(result.description ?: result.error)
+            TokenResult.Forbidden -> SignInState.CutOff
             is TokenResult.Failed -> {
                 log("sign-in: the code exchange failed: ${result.reason}")
                 SignInState.Failed(result.reason)

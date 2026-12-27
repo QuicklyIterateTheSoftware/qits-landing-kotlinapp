@@ -122,6 +122,51 @@ class JoinTest {
     }
 
     @Test
+    fun `a phone whose invitation ended connects again with a new link`() {
+        val store = EnrollmentStore(File(dir, "enrollment.json"), FakeKeyWrapper())
+        val session = AuthSession(
+            TokenClient(idp.client, idp.server.url("/idp/token").newBuilder().host("idp.qits.${Fixtures.DOMAIN}").build()),
+            SessionStore(File(dir, "session.json"), FakeKeyWrapper()),
+        )
+        val signIn = SignIn(session, AndroidClient.authorizeUrl(Fixtures.DOMAIN), scope)
+        val enroller = Enroller(Fixtures.DOMAIN, Fixtures.KEYS, RedeemClient(idp.direct), store, scope, {}, { signIn.cancel(); session.signOut() })
+        idp.answer(201, Fixtures.connected("register"))
+        enroller.enroll(idp.link(), "pixel-8")
+        enroller.state.await { it is EnrollState.Enrolled }
+
+        // Nobody answers the page any more, or the idp refuses the phone. Any other status is the page's own.
+        for (status in listOf(null, 403)) {
+            signIn.begin(Fixtures.PEER_ID, store.load()!!.invitation)
+            signIn.onPageFailed(500)
+            assertTrue(signIn.state.value is SignInState.InProgress)
+            signIn.onPageFailed(status)
+            assertEquals(SignInState.CutOff, signIn.state.value)
+        }
+        idp.answer(403, "")
+        assertEquals(SignInState.CutOff, runBlocking { signIn.exchange("code", "verifier") })
+
+        enroller.forget()
+
+        assertEquals(EnrollState.NotEnrolled, enroller.state.value)
+        assertEquals(SignInState.Idle, signIn.state.value)
+        assertFalse(store.isEnrolled)
+        idp.answer(201, Fixtures.connected("register"))
+        enroller.enroll(idp.link(Fixtures.TOKEN + "2"), "pixel-8")
+        enroller.state.await { it is EnrollState.Enrolled }
+        assertEquals(Fixtures.TOKEN + "2", store.load()!!.invitation)
+    }
+
+    @Test
+    fun `the signed-out card and the sign-in's page are wired to it`() {
+        val main = "src/main/kotlin/eu/wohlben/qits/landing"
+        // Composables run on a device only (PanesOnDeviceTest); what must not get lost is held here.
+        val card = File("$main/ui/HomeScreen.kt").readText().substringAfter("private fun SignInCard(").substringBefore("\n}\n")
+        assertTrue("ConnectAgain(onEnrollAgain)" in card && "R.string.sign_in_cut_off" in card)
+        assertEquals(2, Regex("onEnrollAgain = enrollAgain").findAll(File("$main/MainActivity.kt").readText()).count())
+        assertTrue("app.signIn.onPageFailed(it)" in File("$main/MainActivity.kt").readText())
+    }
+
+    @Test
     fun `no other app and no page can hand the app a link`() {
         val manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
         fun names(tag: String) = manifest.getElementsByTagName(tag).let { found ->

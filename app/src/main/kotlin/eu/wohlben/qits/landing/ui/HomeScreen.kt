@@ -61,6 +61,7 @@ fun HomeScreen(
     onAllowInstalls: () -> Unit,
     modifier: Modifier = Modifier,
     onRegister: () -> Unit = {},
+    onEnrollAgain: () -> Unit = {},
     updatedTo: String? = null,
     onDismissUpdated: () -> Unit = {},
 ) {
@@ -113,7 +114,9 @@ fun HomeScreen(
                             Text(text = stringResource(R.string.signed_in), style = MaterialTheme.typography.bodyMedium)
                             TextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) }
                         }
-                        is SessionState.SignedOut -> SignInCard(session, signIn, onSignIn, onRegister.takeIf { enroll.register })
+                        is SessionState.SignedOut -> SignInCard(
+                            session, signIn, onSignIn, onRegister.takeIf { enroll.register }, onEnrollAgain,
+                        )
                         SessionState.Loading -> Unit
                     }
                 }
@@ -145,10 +148,17 @@ private fun tunnelText(state: TunnelController.State): String = when (state) {
 
 /**
  * Sign-in, once the phone is enrolled and nobody is signed in: why, and the button. With [onRegister],
- * after an invitation, making the account comes first; whoever made it elsewhere signs in.
+ * after an invitation, making the account comes first; whoever made it elsewhere signs in. An
+ * invitation that ended or a phone that was removed leaves neither: [onEnrollAgain] is the way out.
  */
 @Composable
-private fun SignInCard(session: SessionState.SignedOut, signIn: SignInState, onSignIn: () -> Unit, onRegister: (() -> Unit)?) {
+private fun SignInCard(
+    session: SessionState.SignedOut,
+    signIn: SignInState,
+    onSignIn: () -> Unit,
+    onRegister: (() -> Unit)?,
+    onEnrollAgain: () -> Unit,
+) {
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -165,9 +175,13 @@ private fun SignInCard(session: SessionState.SignedOut, signIn: SignInState, onS
                 ),
                 style = MaterialTheme.typography.bodySmall,
             )
-            (signIn as? SignInState.Failed)?.let {
+            when (signIn) {
+                is SignInState.Failed -> stringResource(R.string.sign_in_failed, signIn.reason)
+                SignInState.CutOff -> stringResource(R.string.sign_in_cut_off)
+                else -> null
+            }?.let {
                 Text(
-                    text = stringResource(R.string.sign_in_failed, it.reason),
+                    text = it,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -178,6 +192,7 @@ private fun SignInCard(session: SessionState.SignedOut, signIn: SignInState, onS
             } else {
                 Button(onClick = onSignIn) { Text(stringResource(R.string.sign_in_accept)) }
             }
+            ConnectAgain(onEnrollAgain)
         }
     }
 }

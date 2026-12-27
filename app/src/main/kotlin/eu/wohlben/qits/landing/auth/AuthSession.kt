@@ -129,6 +129,7 @@ class AuthSession(
                 log("session: the refresh was refused (${result.error}); keeping the session")
                 throw IOException("the session cannot be renewed: the idp refused the refresh (${result.error})")
             }
+            TokenResult.Forbidden -> throw IOException("the session cannot be renewed: the idp answered HTTP 403")
             is TokenResult.Failed -> throw IOException("the session cannot be renewed: ${result.reason}")
         }
     }

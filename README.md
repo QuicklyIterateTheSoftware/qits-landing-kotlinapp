@@ -29,11 +29,10 @@ A phone joins the private network with a **link** of the idp (qits-5480; the ser
 an invited person was sent.
 
 - **The link.** While not enrolled, the home pane shows `EnrollCard`: a field for the link, "Scan QR
-  code" and the device name. The link is `https://public.qits.<domain>[:port]/connect/?k=<key>#t=<token>`,
-  or `https://idp.qits.<domain>/idp/join/#t=<token>` from inside the network. It alone says where to
-  connect (`enroll/ConnectLink.kt`), so the public host can change without a new app; but only https,
-  and only a host of the domain this app was built for, or a made-up link could collect a token or put
-  the phone into another network. A bare token does not say where to connect and is refused, and so
+  code" and the device name. The link is `https://qits.public.<domain>[:port]/connect/?k=<key>#t=<token>`,
+  or `https://idp.qits.<domain>/idp/join/#t=<token>` from inside the network. The app
+  takes these two pages and no other host or path (`enroll/ConnectLink.kt`), only over https and on any
+  port, or a made-up link could collect a token or put the phone into another network. A bare token does not say where to connect and is refused, and so
   are the tokens and links of qits-onboarding. The scanner is zxing-android-embedded's
   `CaptureActivity` (camera only, no Google Play Services); it asks for the camera when it opens.
 - **Only a person connects the phone.** The app has no app link and no intent filter besides the
@@ -49,12 +48,17 @@ an invited person was sent.
   `{connection, next}`; the app stores the connection as the tunnel core's JSON
   (`TunnelJson.ofConnection`), exactly what network-access answers for the peer. A connection to a
   network other than `qits-private` is not stored: it needs a newer app. The token belongs to the
-  first key that asked, so after a lost answer the app asks again with the same key pair, as long as
-  it runs. 403 (used, expired, revoked or unknown) asks for a new link; 409 says whether another
+  first key that asked, so after a lost answer the app asks again with the same key pair: it is
+  kept, sealed, in `noBackupFilesDir/joining.json` until the answer, with the token's hash. 403 (used, expired, revoked or unknown) asks for a new link; 409 says whether another
   device used it, the name is taken or the phone was removed; 503 and 429 say when to retry.
 - **What is next.** `next.step` is `register` for an invitation: the token is kept, sealed like the
   private key, and the home pane offers "Create account" ("Sign-in"). It is forgotten once somebody is
   signed in. For a link of "Add device" the sign-in is next.
+- **Connect again.** An invitation that ended or was revoked disconnects the phone, and so does removing
+  its peer. The signed-out card therefore offers "Connect again", which forgets the enrollment and shows
+  the link's field. When the idp answers 403 or the page gets no answer over a running tunnel, the card
+  says so in a sentence (`SignInState.CutOff`); silence may also be a phone without a network, so only
+  the person ends the connection.
 - **The client.** The join says `client: "qits-app"`, so the peer is managed `CLIENT`: the app refreshes
   its own config (`TunnelRefresher`), nobody maintains it by hand.
 - **The key.** The private key never leaves the phone and is never logged, nor is the token.
@@ -221,7 +225,7 @@ idp ended the session). It never fails silently. A 403 (a bearer without a role 
 
 **The way back in.** A phone whose sign-in an old app broke cannot get the update that fixes it here.
 It gets the newest app from a new link of the idp: the page the link opens downloads it with the
-link's download key (`https://public.qits.<domain>/artifacts/public/apk/qits-landing-kotlinapp/latest?k=<key>`),
+link's download key (`https://qits.public.<domain>[:port]/artifacts/public/apk/qits-landing-kotlinapp/latest?k=<key>`),
 opened on the phone, installs over the old app (same signing key, so enrollment and files stay);
 the person then signs in again, or connects with that link if the phone has to join again. Ask
 someone inside for the link ("Add device" on the Network access page).
@@ -321,7 +325,7 @@ with the release version as `versionName` and, as `versionCode`, the whole minut
 and the platform's `sign apk` step signs it with the estate's key before it goes to the apk store,
 from which `https://registry.qits.<domain>/artifacts/apk/qits-landing-kotlinapp/latest.json` serves
 the newest version to a signed-in phone ("Self-update"), and the public prefix
-`https://public.qits.<domain>/artifacts/public/apk/qits-landing-kotlinapp/latest` to a phone that
+`https://qits.public.<domain>[:port]/artifacts/public/apk/qits-landing-kotlinapp/latest` to a phone that
 has a link's key.
 
 Pacts (consumer `qits-landing-kotlinapp`) go to `pacts/` at the repository root and are committed,

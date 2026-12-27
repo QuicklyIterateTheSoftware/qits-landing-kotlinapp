@@ -157,6 +157,36 @@ class EnrollerTest {
     }
 
     @Test
+    fun `after Android ended the app, a lost answer is asked for with the same key pair`() {
+        val pairs = ArrayDeque((1..3).map { WireGuardKeyPair("private-$it", "public-$it") })
+        val joining = File(dir, "joining.json")
+        // Each attempt is a new process: nothing but the files is left of the one before.
+        fun attempt(token: String = Fixtures.TOKEN): String {
+            store = EnrollmentStore(File(dir, "enrollment.json"), wrapper)
+            val enroller = enroller(keys = { pairs.removeFirst() }).apply { restore() }
+            assertEquals(EnrollState.NotEnrolled, enroller.state.value)
+            enroller.enroll(idp.link(token), "pixel-8")
+            await { enroller.state.first { it is EnrollState.Failed || it is EnrollState.Enrolled } }
+            return idp.server.takeRequest().body!!.utf8().substringAfter("\"publicKey\":\"").substringBefore('"')
+        }
+        idp.answer(500, "")
+        assertEquals("public-1", attempt())
+        for (secret in listOf("private-1", Fixtures.TOKEN, Fixtures.TOKEN.substringAfter('~'))) {
+            assertFalse(joining.readText().contains(secret), secret)
+        }
+        // A refusal is an answer: the pair goes, and another link gets another one.
+        idp.answer(403, """{"code":"token-refused"}""")
+        assertEquals("public-1", attempt())
+        assertFalse(joining.exists())
+        idp.answer(500, "")
+        assertEquals("public-2", attempt(Fixtures.TOKEN + "2"))
+        idp.answer(201, Fixtures.connected())
+        assertEquals("public-2", attempt(Fixtures.TOKEN + "2"))
+        assertEquals("private-2", store.load()!!.privateKey)
+        assertFalse(joining.exists())
+    }
+
+    @Test
     fun `an invitation is kept, sealed, until the person is signed in`() {
         idp.answer(201, Fixtures.connected("register"))
         enroller.enroll(idp.link(), "pixel-8")

@@ -45,7 +45,7 @@ import java.io.ByteArrayInputStream
  * (`ProxyController.setProxyOverride` to 127.0.0.1:[proxyPort]): a Custom Tab is the system
  * browser, which cannot see an in-app tunnel. It opens [url]; every URL the WebView is
  * about to load goes to [onNavigation] first, and the redirect to the loopback callback is never
- * loaded. While [exchanging] the code, it shows progress over the page.
+ * loaded. [onPageFailed] hears of a page that did not load. While [exchanging] the code, it shows progress over the page.
  */
 @Composable
 fun SignInScreen(
@@ -53,16 +53,18 @@ fun SignInScreen(
     proxyPort: Int?,
     exchanging: Boolean,
     onNavigation: (String) -> Boolean,
+    onPageFailed: (status: Int?) -> Unit,
     onCancel: () -> Unit,
 ) {
     BackHandler(onBack = onCancel)
     val navigation by rememberUpdatedState(onNavigation)
+    val pageFailed by rememberUpdatedState(onPageFailed)
     Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when {
                 !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ->
                     Notice(stringResource(R.string.sign_in_no_proxy), onCancel)
-                else -> ProxiedWebView(url, proxyPort, onNavigation = { navigation(it) }, onCancel)
+                else -> ProxiedWebView(url, proxyPort, onNavigation = { navigation(it) }, onPageFailed = { pageFailed(it) }, onCancel)
             }
             if (exchanging) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
@@ -93,10 +95,16 @@ private fun Notice(text: String, onCancel: () -> Unit, busy: Boolean = false) {
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun ProxiedWebView(url: String, proxyPort: Int?, onNavigation: (String) -> Boolean, onCancel: () -> Unit) {
+private fun ProxiedWebView(
+    url: String,
+    proxyPort: Int?,
+    onNavigation: (String) -> Boolean,
+    onPageFailed: (status: Int?) -> Unit,
+    onCancel: () -> Unit,
+) {
     var proxied by remember { mutableStateOf<Int?>(null) }
     var page by remember { mutableStateOf<WebView?>(null) }
-    val client = remember { CallbackClient(onNavigation) }
+    val client = remember { CallbackClient(onNavigation, onPageFailed) }
     val main = remember { Handler(Looper.getMainLooper()) }
     DisposableEffect(proxyPort) {
         if (proxyPort != null) {
@@ -146,14 +154,23 @@ private fun ProxiedWebView(url: String, proxyPort: Int?, onNavigation: (String) 
  * [shouldOverrideUrlLoading]; [shouldInterceptRequest] (a background thread) and [onPageStarted]
  * also catch it, so the loopback callback is never fetched. The sign-in handles it once.
  */
-private class CallbackClient(private val onNavigation: (String) -> Boolean) : WebViewClient() {
+private class CallbackClient(
+    private val onNavigation: (String) -> Boolean,
+    private val onPageFailed: (status: Int?) -> Unit,
+) : WebViewClient() {
     private val main = Handler(Looper.getMainLooper())
 
     /** Whether the page itself, not something in it, could not be loaded. */
     var failed = false
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-        if (request.isForMainFrame) failed = true
+        if (!request.isForMainFrame) return
+        failed = true
+        onPageFailed(null)
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+        if (request.isForMainFrame) onPageFailed(errorResponse.statusCode)
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =

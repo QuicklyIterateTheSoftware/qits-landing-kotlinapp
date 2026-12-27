@@ -41,6 +41,7 @@
     <string name="sign_in_expired">Your session ended. Sign in again.</string>
     <string name="sign_in_accept">Sign in</string>
     <string name="sign_in_failed">The sign-in failed: %1$s</string>
+    <string name="sign_in_cut_off">The platform does not let this phone in, or does not answer it. The phone may be offline; or your invitation ended, or the phone was removed. Then ask for a new link and tap Connect again.</string>
     <string name="sign_in_cancel">Cancel</string>
     <string name="sign_in_waiting_for_tunnel">Waiting for the tunnel…</string>
     <string name="sign_in_no_proxy">This phone\'s WebView cannot send the sign-in through the tunnel. Update Android System WebView and try again.</string>

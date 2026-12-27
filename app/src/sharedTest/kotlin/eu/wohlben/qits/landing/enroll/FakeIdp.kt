@@ -12,7 +12,8 @@ import java.net.InetAddress
 
 /** The idp over TLS under every name of the platform `wohlben.eu`, on a port of its own as the public host has. */
 class FakeIdp : AutoCloseable {
-    private val certificate = HeldCertificate.Builder().addSubjectAlternativeName("*.qits.${Fixtures.DOMAIN}").build()
+    private val certificate = HeldCertificate.Builder().addSubjectAlternativeName("*.qits.${Fixtures.DOMAIN}")
+        .addSubjectAlternativeName("qits.public.${Fixtures.DOMAIN}").build()
     private val trust = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
     val server = MockWebServer().apply {
         useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory())
@@ -33,7 +34,7 @@ class FakeIdp : AutoCloseable {
 
     /** The link as the idp gives it out, public. */
     fun link(token: String = Fixtures.TOKEN) =
-        "https://public.qits.${Fixtures.DOMAIN}:${server.port}/connect/?k=${Fixtures.KEY}#t=$token"
+        "https://qits.public.${Fixtures.DOMAIN}:${server.port}/connect/?k=${Fixtures.KEY}#t=$token"
 
     fun answer(code: Int, body: String, headers: Map<String, String> = emptyMap()) = server.enqueue(
         MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body)

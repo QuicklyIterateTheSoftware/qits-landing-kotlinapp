@@ -5,6 +5,7 @@ import eu.wohlben.qits.landing.tunnel.TunnelCredentialsSource
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.security.MessageDigest
 import java.util.Base64
 
 /**
@@ -44,6 +45,16 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
         val invitationIv: String? = null,
         val invitationCiphertext: String? = null,
     )
+
+    /** The key pair of an unanswered join. The token is known by its hash: nothing needs it again. */
+    @Serializable
+    private data class Joining(val tokenHash: String, val privateKey: String, val publicKey: String)
+
+    @Serializable
+    private data class SealedJoining(val iv: String, val ciphertext: String)
+
+    /** Beside [file], whose presence says that the phone is enrolled. */
+    private val joiningFile = File(file.parentFile, "joining.json")
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -85,6 +96,39 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
         val stored = read() ?: return
         if (stored.invitationCiphertext != null) write(stored.copy(invitationIv = null, invitationCiphertext = null))
     }
+
+    /** Keeps [pair] for the join with [token], sealed, until its answer: the token belongs to the first key that asks. */
+    @Synchronized
+    fun saveJoining(token: String, pair: WireGuardKeyPair) {
+        val joining = json.encodeToString(Joining.serializer(), Joining(hash(token), pair.privateKey, pair.publicKey))
+        val sealed = wrapper.seal(joining.toByteArray(Charsets.UTF_8))
+        val stored = SealedJoining(B64.encodeToString(sealed.iv), B64.encodeToString(sealed.ciphertext))
+        write(joiningFile, json.encodeToString(SealedJoining.serializer(), stored))
+    }
+
+    /** The key pair that asked with [token] and got no answer, or null. */
+    @Synchronized
+    fun joining(token: String): WireGuardKeyPair? {
+        if (!joiningFile.isFile) return null
+        return try {
+            val sealed = json.decodeFromString<SealedJoining>(joiningFile.readText())
+            val opened = wrapper.open(Sealed(B64D.decode(sealed.iv), B64D.decode(sealed.ciphertext)))
+            json.decodeFromString<Joining>(String(opened, Charsets.UTF_8))
+                .takeIf { it.tokenHash == hash(token) }
+                ?.let { WireGuardKeyPair(it.privateKey, it.publicKey) }
+        } catch (e: Exception) {
+            log("enrollment: the key of the last attempt cannot be opened (${e.javaClass.simpleName})")
+            null
+        }
+    }
+
+    @Synchronized
+    fun clearJoining() {
+        joiningFile.delete()
+    }
+
+    private fun hash(token: String): String =
+        B64.encodeToString(MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8)))
 
     /** Whether an enrollment is stored, without opening its key. */
     val isEnrolled: Boolean get() = file.isFile
@@ -135,13 +179,15 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
         false
     }
 
-    private fun write(stored: Stored) {
-        file.parentFile?.mkdirs()
-        val temp = File(file.parentFile, "${file.name}.tmp")
-        temp.writeText(json.encodeToString(Stored.serializer(), stored))
-        if (!temp.renameTo(file)) {
+    private fun write(stored: Stored) = write(file, json.encodeToString(Stored.serializer(), stored))
+
+    private fun write(target: File, text: String) {
+        target.parentFile?.mkdirs()
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        temp.writeText(text)
+        if (!temp.renameTo(target)) {
             temp.delete()
-            error("cannot write ${file.name}")
+            error("cannot write ${target.name}")
         }
     }
 

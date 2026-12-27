@@ -69,10 +69,13 @@ fun QitsUi(app: QitsApp) {
             proxyPort = (tunnel as? TunnelController.State.Up)?.proxyPort,
             exchanging = signIn is SignInState.Exchanging,
             onNavigation = app.signIn::onNavigation,
+            // Without the tunnel the page fails too, and is loaded again once it is up.
+            onPageFailed = { if (app.tunnel.state.value is TunnelController.State.Up) app.signIn.onPageFailed(it) },
             onCancel = app.signIn::cancel,
         )
         return
     }
+    val enrollAgain: () -> Unit = { app.scope.launch(Dispatchers.IO) { app.enroller.forget() } }
     val home = @Composable {
         HomeScreen(
             info = AppInfo.current,
@@ -86,6 +89,7 @@ fun QitsUi(app: QitsApp) {
             signIn = signIn,
             onSignIn = { app.beginSignIn(register = false) },
             onRegister = { app.beginSignIn(register = true) },
+            onEnrollAgain = enrollAgain,
             onSignOut = { app.scope.launch(Dispatchers.IO) { app.session.signOut() } },
             onAcceptUpdate = app.selfUpdate::accept,
             onDismissUpdate = app.selfUpdate::dismiss,
@@ -101,7 +105,7 @@ fun QitsUi(app: QitsApp) {
             updateWaiting = updatedTo != null ||
                 (update !is UpdateState.Idle && update !is UpdateState.Checking && update !is UpdateState.UpToDate),
             silent = silent,
-            onEnrollAgain = { app.scope.launch(Dispatchers.IO) { app.enroller.forget() } },
+            onEnrollAgain = enrollAgain,
             phone = home,
         )
     } else {

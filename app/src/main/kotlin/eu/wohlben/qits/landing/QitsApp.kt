@@ -162,6 +162,7 @@ open class QitsApp : Application() {
                 tunnel.credentialsChanged()
             },
             onUnenrolled = {
+                signIn.cancel()
                 session.signOut()
                 edge.reset()
                 tunnel.credentialsChanged()

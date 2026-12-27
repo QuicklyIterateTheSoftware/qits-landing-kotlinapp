@@ -83,12 +83,6 @@ class Enroller(
     private val _state = MutableStateFlow<EnrollState>(EnrollState.Loading)
     val state: StateFlow<EnrollState> = _state.asStateFlow()
 
-    /**
-     * The key pair of a token whose answer is still to come. The token belongs to the first key that
-     * asked: after a lost answer only the same pair gets it again. One attempt runs at a time.
-     */
-    private var pending: Pair<String, WireGuardKeyPair>? = null
-
     /** Reads what is stored: call once at start, off the main thread (it reads a file). */
     fun restore() {
         val stored = store.load()
@@ -140,9 +134,18 @@ class Enroller(
         val peerName = name.trim()
         if (!DeviceName.isValid(peerName)) return EnrollState.Failed(EnrollFailure.BadName)
         return try {
-            val pair = pending?.takeIf { it.first == link.token }?.second
-                ?: withContext(Dispatchers.Default) { keys.generate() }.also { pending = link.token to it }
-            when (val result = redeem.redeem(link, pair.publicKey, peerName)) {
+            // The token belongs to the first key that asked: after a lost answer only the same pair gets
+            // it again, also when Android ended the app meanwhile.
+            val pair = withContext(Dispatchers.IO) {
+                store.joining(link.token) ?: keys.generate().also { store.saveJoining(link.token, it) }
+            }
+            val result = redeem.redeem(link, pair.publicKey, peerName)
+            when (result) {
+                RedeemResult.TokenRefused, RedeemResult.UsedByAnother, RedeemResult.Removed ->
+                    withContext(Dispatchers.IO) { store.clearJoining() }
+                else -> Unit
+            }
+            when (result) {
                 is RedeemResult.Enrolled -> {
                     withContext(Dispatchers.IO) {
                         store.save(
@@ -151,8 +154,8 @@ class Enroller(
                                 invitation = link.token.takeIf { result.register },
                             ),
                         )
+                        store.clearJoining()
                     }
-                    pending = null
                     log("enrollment: enrolled as peer ${result.peerId} ($peerName)")
                     onEnrolled()
                     EnrollState.Enrolled(result.peerId, peerName, result.register)

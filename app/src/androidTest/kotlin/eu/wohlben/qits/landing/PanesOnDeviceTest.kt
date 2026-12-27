@@ -96,6 +96,8 @@ class PanesOnDeviceTest {
         onEnroll: (String, String) -> Unit = { _, _ -> },
         onSignIn: () -> Unit = {},
         onRegister: () -> Unit = {},
+        signIn: SignInState = SignInState.Idle,
+        onEnrollAgain: () -> Unit = {},
     ) = HomeScreen(
         info = AppInfo("dev", 1, FakeEstate.DOMAIN),
         tunnel = TunnelController.State.NotEnrolled,
@@ -105,14 +107,36 @@ class PanesOnDeviceTest {
         defaultDeviceName = "pixel-8",
         onEnroll = onEnroll,
         session = session,
-        signIn = SignInState.Idle,
+        signIn = signIn,
         onSignIn = onSignIn,
         onRegister = onRegister,
+        onEnrollAgain = onEnrollAgain,
         onSignOut = {},
         onAcceptUpdate = {},
         onDismissUpdate = {},
         onAllowInstalls = {},
     )
+
+    @Test
+    fun aPhoneThatWasCutOffBeforeTheRegistrationOffersToConnectAgain() {
+        var again = 0
+        compose.setContent {
+            QitsTheme {
+                Home(
+                    SessionState.SignedOut(),
+                    EnrollState.Enrolled("peer", "pixel-8", register = true),
+                    signIn = SignInState.CutOff,
+                    onEnrollAgain = { again++ },
+                )
+            }
+        }
+
+        compose.onNodeWithText("ask for a new link", substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText("Connect again").performScrollTo().performClick()
+        assertEquals(0, again)
+        compose.onNodeWithText("Give up and connect again").performClick()
+        assertEquals(1, again)
+    }
 
     @Test
     fun anInvitationsLinkConnectsThePhoneAndLeadsToTheRegistration() {
