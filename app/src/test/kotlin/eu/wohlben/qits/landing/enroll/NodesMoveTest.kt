@@ -266,6 +266,39 @@ class NodesMoveTest {
     }
 
     @Test
+    fun `a new way that answers again while the old one is tried is kept`() {
+        moved()
+        silence(estate.nodesWay)
+        phone.look()
+        now += 3.minutes.inWholeMilliseconds
+        val portOf = estate.core.portOf
+        estate.core.portOf = { portOf(it).also { estate.nodesWay.silent = false } }
+
+        phone.look()
+
+        assertTrue(phone.onNodes)
+    }
+
+    @Test
+    fun `the switch waits for a token call and lets none begin meanwhile`() {
+        val order = CopyOnWriteArrayList<String>()
+        val switching = java.util.concurrent.CountDownLatch(1)
+        val switch = kotlin.concurrent.thread {
+            phone.session.whileIdle {
+                switching.countDown()
+                Thread.sleep(300)
+                order += "switched"
+            }
+        }
+        switching.await()
+        phone.session.accessToken()
+        order += "token"
+        switch.join()
+
+        assertEquals(listOf("switched", "token"), order)
+    }
+
+    @Test
     fun `back on the old way it returns to the nodes when the old entry has gone`() {
         moved()
         phone.store.changeNodesWay(Fixtures.PEER_ID) { it.copy(inUse = false, notBefore = now + 1) }

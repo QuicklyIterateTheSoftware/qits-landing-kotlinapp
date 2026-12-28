@@ -46,8 +46,8 @@ an invited person was sent.
   (no Authorization header), with the token's download key as the header `Qits-Key`, directly
   (`ApkStore.directClient()`: there is no tunnel yet) and without following a redirect. The 201 is
   `{connection, next}`; the app stores the connection as the tunnel core's JSON
-  (`TunnelJson.ofConnection`), exactly what network-access answers for the peer. A connection to a
-  network other than `qits-private` is not stored: it needs a newer app. The token belongs to the
+  (`TunnelJson.ofConnection`), exactly what network-access answers for the peer. The app knows two networks,
+  `qits-private` and `nodes` ("Two networks"); a connection to another one is not stored: it needs a newer app. The token belongs to the
   first key that asked, so after a lost answer the app asks again with the same key pair: it is
   kept, sealed, in `noBackupFilesDir/joining.json` until the phone is connected, with the token's hash
   (the last 5 links' side by side). A refused token keeps its pair, since the public host refuses every
@@ -153,6 +153,34 @@ card says "This phone was removed from the network. Connect it again with a new 
 tunnel, an answer for another peer or one that is no tunnel) keeps the current config, and the
 next interval tries again.
 
+## Two networks
+
+Phones move from the old VPN (qits-network-access) to the network of the nodes (nodes-control, qits-5348). The
+app does it by itself, and nobody signs in again. `NodesMove` decides, `NodesClient` asks the nodes with the
+person's bearer.
+
+- **The move.** After each good round of the tunnel refresh the app reads `getDeviceEntrance`. While it is off, or the
+  nodes know no devices, that is all, and everything is as before. When it is open the phone registers with
+  the id, name and key it has (the sign-in hangs on the id), reads its connection and tries it.
+- **The trial** (`HttpsWayTrial`) is a second tunnel beside the one in use. The idp and the nodes each have to answer a real
+  HTTPS call within 20 s together. It never sends a token: one that is spent in a dead tunnel ends the sign-in.
+  Good: the app waits for a moment without a call and restarts its tunnel on the new way, while no token call is
+  under way (`AuthSession.whileIdle`). Bad, or refused by the nodes: the next try is a day later.
+- **Back.** With two ways stored, the app looks once a minute, while it is in front, whether the one in use answers, also
+  with nobody signed in. After three minutes of silence it tries the other one, and takes it if that works and the
+  first is still silent. Short looks at the app count together. After going back the next move is a day later.
+- **On the nodes** the refresh asks `getDevice` and `getDeviceConnection` instead of network-access. A changed
+  connection is taken once it has worked. The endpoint is a name, so a start without a network fails; it is tried
+  again every 10 s.
+- **What ends the enrollment.** Only a definite word of every network that has the phone. Of the nodes that is a
+  `removedAt`, never a 404: that is also the answer when somebody else signed in on the phone. When the old entry is gone, the
+  nodes are asked; while they have the phone it goes through them, and without a word of theirs it stays as it is.
+  Whether the *sign-in* ends is for the idp to say.
+- **The files.** `enrollment.json` keeps the old way unchanged, so an app from before finds its enrollment. The way
+  through the nodes and which one is in use are in `nodes.json` beside it, which holds no secret. A phone that joined the
+  nodes has no old way: its `enrollment.json` has a tunnel that an old app cannot start, for with one
+  it would ask network-access, which does not know the phone, and give the enrollment up.
+
 ## The panes
 
 `ui/PanesScreen.kt` draws the tabs; `panes/Panes.kt` holds what they show, over `work/WorkClient`
@@ -193,12 +221,14 @@ UI (`QitsUi`), and leaves the app with the Home key. It replaced the checks a pe
 | Refresh | Within 5 s of the return the visible pane shows what changed meanwhile, over a fake estate. | The time a real handshake and a mobile network take. |
 | Removed phone | Told REVOKED, or cut off by the edge: nothing read before is on the screen, and enrolling again leaves no file behind. The real core over an edge that never answers leads to the same screen. | That the real edge drops a revoked peer: qits-network-access-goservice configures ACTIVE peers only. |
 | Update | The files and Keystore keys as release 2026.1220.204535 leaves them are read: enrolled, signed in, the key taken by the real core. | Android replacing the package: the step `self-update test` does that ("Instrumented tests"), with the debug key, because the release key is not in the build. The owner saw an update work on a phone on 2026-12-23. |
+| Move to the nodes | Over a fake estate whose entrance opens: the phone goes through the nodes, stays enrolled and signed in, and reads its panes there after the old entry is revoked. | The real entrance, two real tunnels side by side, and a mobile network. |
 | Updated notice | Over the real UI and the app's preferences, as versionCode 2 after 1: the Phone tab says "Updated to version 2.0." until "OK", also after an earlier start that nobody dismissed it in. A first install says nothing. | A real update and a new process: the versions are claimed by the test's app, in one process. The badge on the tab. |
 
 ## Pacts
 
 `PeerTunnelPactTest` (qits-network-access-service, `getPeer` and
-`getPeerTunnel` in "a device peer behind a gateway that routes the overlay"), `WorkPactTest`
+`getPeerTunnel` in "a device peer behind a gateway that routes the overlay"), `NodesPactTest`
+(nodes-control-goservice, the devices as the person asks for them), `WorkPactTest`
 (qits-projects-goservice), `ReleasePactTest` (qits-release-service) and `IdpTokenPactTest`
 (`connectDevice` in "an open invitation that connects a device", and `issueToken` in "an authorization code issued to the android app" and "an android app session to
 refresh"), all from the providers' golden masters. The idp's provider name is `qits-idp-service`:

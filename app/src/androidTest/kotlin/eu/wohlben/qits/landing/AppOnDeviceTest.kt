@@ -274,6 +274,27 @@ class AppOnDeviceTest {
         assertEquals("silence ends no session", SessionState.SignedIn, app.session.state.value)
     }
 
+    /** qits-5348: the entrance of the nodes opened, so the phone goes through them; nobody signs in again. */
+    @Test
+    fun aPhoneMovesToTheNodesAndStaysSignedIn() {
+        prepareEstate()
+        estate.entrance = true
+        val app = start<EstateApp>()
+
+        await("the phone goes through the nodes", 20_000) { app.enrollment.nodesWay()?.inUse == true }
+        await("the tunnel is up there") { app.tunnel.proxyPort == estate.nodesWay.port }
+        assertEquals(SessionState.SignedIn, app.session.state.value)
+        assertEquals(EnrollState.Enrolled(Fixtures.PEER_ID, "pixel-8"), app.enroller.state.value)
+
+        // The old entry goes, and the panes are read through the nodes.
+        toBackground(app)
+        estate.peerStatus = "REVOKED"
+        estate.proxy.silent = true
+        toFront(app)
+        awaitText(TITLE)
+        assertEquals(SessionState.SignedIn, app.session.state.value)
+    }
+
     /** qits-5070: after an update the Phone tab says which version runs, until the person says OK. */
     @Test
     fun afterAnUpdateTheNewVersionIsSaidUntilDismissed() {
