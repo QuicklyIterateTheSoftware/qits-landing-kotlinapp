@@ -176,6 +176,8 @@ person's bearer.
   `removedAt`, never a 404: that is also the answer when somebody else signed in on the phone. When the old entry is gone, the
   nodes are asked; while they have the phone it goes through them, and without a word of theirs it stays as it is.
   Whether the *sign-in* ends is for the idp to say.
+  The app never revokes its own old entry and never deletes its device at the nodes, also not when it goes back: a removal of
+  either ends the sign-in, except the clean-up after a move (`MOVED`).
 - **The files.** `enrollment.json` keeps the old way unchanged, so an app from before finds its enrollment. The way
   through the nodes and which one is in use are in `nodes.json` beside it, which holds no secret. A phone that joined the
   nodes has no old way: its `enrollment.json` has a tunnel that an old app cannot start, for with one
