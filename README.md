@@ -165,13 +165,19 @@ person's bearer.
 - **The trial** (`HttpsWayTrial`) is a second tunnel beside the one in use. The idp and the nodes each have to answer a real
   HTTPS call within 20 s together. It never sends a token: one that is spent in a dead tunnel ends the sign-in.
   Good: the app waits for a moment without a call and restarts its tunnel on the new way, while no token call is
-  under way (`AuthSession.whileIdle`). Bad, or refused by the nodes: the next try is a day later.
+  under way (`AuthSession.whileIdle`). A download counts as a call until its last byte. Bad, or refused by the nodes: the next try is a day later.
 - **Back.** With two ways stored, the app looks once a minute, while it is in front, whether the one in use answers, also
   with nobody signed in. After three minutes of silence it tries the other one, and takes it if that works and the
   first is still silent. Short looks at the app count together. After going back the next move is a day later.
+  While the other one does not work either, as without a network, the next trials come after 1, 2, 4 and then every
+  5 minutes; when the phone gets a network again, it looks at once.
 - **On the nodes** the refresh asks `getDevice` and `getDeviceConnection` instead of network-access. A changed
-  connection is taken once it has worked. The endpoint is a name, so a start without a network fails; it is tried
+  connection is taken once it has worked. That trial leads to the same server with the same key, and the server answers only
+  the tunnel that called last. So the tunnel in use is down meanwhile, and token calls wait until one is up again: an
+  answer to a refresh that is lost ends the sign-in. The endpoint is a name, so a start without a network fails; it is tried
   again every 10 s.
+- **What is taken as a config.** Only a server `public.<node>.nodes.<domain>` or `<domain>`, the domain the app was built for, addresses
+  in `100.99.0.0/16` and routes in `10.231.0.0/16` (`TunnelJson.isOfNodes`). A shared network elsewhere needs an update of the app first.
 - **What ends the enrollment.** Only a definite word of every network that has the phone. Of the nodes that is a
   `removedAt`, never a 404: that is also the answer when somebody else signed in on the phone. When the old entry is gone, the
   nodes are asked; while they have the phone it goes through them, and without a word of theirs it stays as it is.
@@ -179,7 +185,9 @@ person's bearer.
   The app never revokes its own old entry and never deletes its device at the nodes, also not when it goes back: a removal of
   either ends the sign-in, except the clean-up after a move (`MOVED`).
 - **The files.** `enrollment.json` keeps the old way unchanged, so an app from before finds its enrollment. The way
-  through the nodes and which one is in use are in `nodes.json` beside it, which holds no secret. A phone that joined the
+  through the nodes and which one is in use are in `nodes.json` beside it, which holds no secret. Once the old entry has ended that file is the only way in, so there is a second
+  copy, `nodes-copy.json`, and each file is synced before it replaces the old one (`SafeFiles`). What a full disk does
+  not take counts in memory until the app ends. A phone that joined the
   nodes has no old way: its `enrollment.json` has a tunnel that an old app cannot start, for with one
   it would ask network-access, which does not know the phone, and give the enrollment up.
 

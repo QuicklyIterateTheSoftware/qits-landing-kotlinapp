@@ -1,5 +1,6 @@
 package eu.wohlben.qits.landing.enroll
 
+import eu.wohlben.qits.landing.auth.SessionStore
 import eu.wohlben.qits.landing.tunnel.TunnelCredentials
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.IOException
 
 class EnrollmentStoreTest {
     @TempDir
@@ -129,6 +131,7 @@ class EnrollmentStoreTest {
 
         for (text in listOf(ofAnother, "{not json", "")) {
             nodes.writeText(text)
+            File(dir, "nodes-copy.json").writeText(text)
             assertNull(store().nodesWay(), text)
             assertEquals(Fixtures.tunnel(), store().current()!!.tunnelJson)
         }
@@ -149,6 +152,59 @@ class EnrollmentStoreTest {
         val before = readByTheAppBefore()
         assertEquals(Fixtures.PEER_ID, before.peerId)
         assertFalse("edge" in before.tunnelJson)
+    }
+
+    @Test
+    fun `a nodes file that a crash left empty is read from its copy`() {
+        for (joined in listOf(false, true)) {
+            val store = store()
+            store.save(if (joined) enrollment.copy(tunnelJson = Fixtures.nodesTunnel(), nodesOnly = true) else enrollment)
+            store.changeNodesWay(Fixtures.PEER_ID) { it.copy(tunnelJson = Fixtures.nodesTunnel(), inUse = true) }
+            val copy = File(dir, "nodes-copy.json")
+            val written = copy.readText()
+            store.changeNodesWay(Fixtures.PEER_ID) { it.copy(silentSince = 5) }
+            assertEquals(written, copy.readText(), "a silence does not touch the copy")
+
+            for (text in listOf("", "{not json")) {
+                File(dir, "nodes.json").writeText(text)
+                assertEquals(Fixtures.nodesTunnel(), store().current()!!.tunnelJson)
+            }
+            File(dir, "nodes.json").delete()
+            assertTrue(store().nodesWay()!!.inUse)
+        }
+    }
+
+    @Test
+    fun `each file is on the disk before it takes the place of the old one`() {
+        val synced = mutableListOf<String>()
+        val files = SafeFiles { out ->
+            out.fd.sync()
+            val temp = dir.listFiles()!!.single { it.name.endsWith(".tmp") }
+            assertTrue(temp.readText().endsWith("}"), "whole before the sync")
+            synced += temp.name
+        }
+        val store = EnrollmentStore(File(dir, "enrollment.json"), wrapper, files)
+        store.save(enrollment)
+        store.changeNodesWay(Fixtures.PEER_ID) { it.copy(inUse = true) }
+        SessionStore(File(dir, "session.json"), wrapper, files).save("refresh-1")
+
+        assertEquals(listOf("enrollment.json.tmp", "nodes.json.tmp", "nodes-copy.json.tmp", "session.json.tmp"), synced)
+    }
+
+    @Test
+    fun `a change that finds the disk full counts, and is written later`() {
+        var full = false
+        val store = EnrollmentStore(File(dir, "enrollment.json"), wrapper, SafeFiles { if (full) throw IOException("No space left on device") })
+        store.save(enrollment)
+        full = true
+
+        assertFalse(store.changeNodesWay(Fixtures.PEER_ID) { it.copy(tunnelJson = Fixtures.nodesTunnel(), inUse = true) })
+        assertEquals(Fixtures.nodesTunnel(), store.current()!!.tunnelJson)
+        assertEquals(listOf("enrollment.json"), dir.list()!!.toList())
+
+        full = false
+        assertTrue(store.changeNodesWay(Fixtures.PEER_ID) { it })
+        assertEquals(Fixtures.nodesTunnel(), store().current()!!.tunnelJson)
     }
 
     @Test

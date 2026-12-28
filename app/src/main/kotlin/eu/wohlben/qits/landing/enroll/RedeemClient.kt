@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
@@ -146,6 +147,22 @@ class RedeemClient(private val client: OkHttpClient) {
     }
 }
 
+/** An IPv4 network, `10.231.0.0/16`. */
+private class Ipv4Network(private val address: Long, private val bits: Int) {
+    operator fun contains(other: Ipv4Network): Boolean =
+        other.bits >= bits && (other.address shr (32 - bits)) == (address shr (32 - bits))
+
+    companion object {
+        private val FORM = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})/(\\d{1,2})$")
+
+        fun parse(text: String): Ipv4Network? {
+            val numbers = FORM.matchEntire(text)?.groupValues?.drop(1)?.map(String::toInt) ?: return null
+            if (numbers.take(4).any { it > 255 } || numbers[4] > 32) return null
+            return Ipv4Network(numbers.take(4).fold(0L) { all, part -> all * 256 + part }, numbers[4])
+        }
+    }
+}
+
 /** The tunnel as the core takes it, `{peerId, tunnelIp, edge}`: network-access's own form. */
 object TunnelJson {
     private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -202,6 +219,29 @@ object TunnelJson {
         }
         return JsonObject(mapOf("peerId" to answer.getValue("peerId"), "tunnelIp" to answer.getValue("tunnelIp"), "edge" to edge))
     }
+
+    /** The addresses of the devices, and the shared network of the services with room for more (qits-5348, design 3.1). */
+    private val DEVICES = Ipv4Network.parse("100.99.0.0/16")!!
+    private val SERVICES = Ipv4Network.parse("10.231.0.0/16")!!
+
+    /**
+     * Whether a tunnel through the nodes stays within the platform at [domain]: its server is
+     * `public.<node>.nodes.<domain>` or the domain itself, and it takes over the names of that domain and the
+     * platform's networks only. A config cannot be corrected from outside, so a wrong one must not get in.
+     */
+    fun isOfNodes(tunnel: JsonObject, domain: String): Boolean {
+        val edge = tunnel.getValue("edge").jsonObject
+        fun text(name: String) = (edge[name] as? JsonPrimitive)?.contentOrNull.orEmpty().lowercase()
+        val own = domain.lowercase()
+        val node = text("publicAddress").removeSuffix(".nodes.$own").removePrefix("public.")
+        val server = text("publicAddress") == own || (NODE.matches(node) && text("publicAddress") == "public.$node.nodes.$own")
+        val routes = (edge["routedCidrs"] as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.contentOrNull.orEmpty() }
+        return server && text("domain") == own && isWithin(DEVICES, text("tunnelCidr")) && routes.all { isWithin(SERVICES, it) }
+    }
+
+    private fun isWithin(network: Ipv4Network, cidr: String) = Ipv4Network.parse(cidr)?.let { it in network } == true
+
+    private val NODE = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*$")
 
     fun peerId(tunnel: JsonObject): String = tunnel.getValue("peerId").jsonPrimitive.content
 }

@@ -83,6 +83,17 @@ class EnrollerTest {
     }
 
     @Test
+    fun `a connection of the nodes that leads out of the platform is not stored`() {
+        val good = Fixtures.connected(network = "nodes").replace("100.96.0.1/32", "10.231.0.0/16").replace("100.96.0.", "100.99.0.")
+        for (server in listOf("46.224.171.33:47812" to false, "public.platform.nodes.wohlben.eu:27812" to true)) {
+            idp.answer(201, good.replace("46.224.171.33:47812", server.first))
+            enroller.enroll(idp.link(), "pixel-8")
+            awaitSettled()
+            assertEquals(server.second, store.isEnrolled, server.first)
+        }
+    }
+
+    @Test
     fun `a restart finds the enrollment and the tunnel comes up from storage`() {
         idp.answer(201, Fixtures.connected())
         enroller.enroll(idp.link(), "pixel-8")

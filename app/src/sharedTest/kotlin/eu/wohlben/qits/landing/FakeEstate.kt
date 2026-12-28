@@ -182,7 +182,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
             }
             "nodes GET $DEVICE" -> deviceRemoved?.let { 200 to Fixtures.device(it) } ?: (404 to """{"code":"unknown-device","message":"no such device"}""")
             "nodes GET $DEVICE/connection" ->
-                if (entrance == true) 200 to Fixtures.nodesConnection() else 409 to """{"code":"no-entrance","message":"off"}"""
+                if (entrance == true) 200 to Fixtures.nodesConnection(domain = DOMAIN) else 409 to """{"code":"no-entrance","message":"off"}"""
             "projects GET $PROJECTS" -> 200 to """{"entries":[{"project":{"id":"p-1","name":"Demo","slug":"demo"}},
                 {"project":{"id":"p-2","name":"Other","slug":"other"}}]}"""
             "projects GET $PROJECTS/demo/work" -> 200 to WORK

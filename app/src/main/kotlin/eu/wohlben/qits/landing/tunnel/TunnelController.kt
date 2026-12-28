@@ -30,6 +30,8 @@ class TunnelController(
     private val credentials: TunnelCredentialsSource,
     private val scope: CoroutineScope,
     private val log: (String) -> Unit = {},
+    /** Waited for before the tunnel goes down in the background, off the main thread and in bounds. */
+    private val beforeStop: () -> Unit = {},
 ) : DefaultLifecycleObserver {
 
     sealed interface State {
@@ -105,6 +107,16 @@ class TunnelController(
         if (wanted) startLocked()
     }
 
+    /** Runs [block] with the tunnel down, and starts it after that with the credentials there are then. */
+    suspend fun <T> whileStopped(block: suspend () -> T): T = lock.withLock {
+        stopLocked()
+        try {
+            block()
+        } finally {
+            if (wanted) startLocked()
+        }
+    }
+
     /** Starts a tunnel that failed to start once more. A running one stays. */
     fun retry() = reconcile(restart = false)
 
@@ -120,6 +132,7 @@ class TunnelController(
 
     private fun reconcile(restart: Boolean) {
         scope.launch {
+            if (!wanted) beforeStop()
             lock.withLock {
                 if (restart) stopLocked()
                 if (wanted) startLocked() else stopLocked()

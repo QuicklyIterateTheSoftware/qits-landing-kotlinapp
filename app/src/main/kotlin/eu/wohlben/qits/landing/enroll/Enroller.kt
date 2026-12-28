@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 
 /** A WireGuard key pair, base64. */
 class WireGuardKeyPair(val privateKey: String, val publicKey: String) {
@@ -139,7 +141,11 @@ class Enroller(
             val pair = withContext(Dispatchers.IO) {
                 store.joining(link.token) ?: keys.generate().also { store.saveJoining(link.token, it) }
             }
-            val result = redeem.redeem(link, pair.publicKey, peerName)
+            val result = redeem.redeem(link, pair.publicKey, peerName).let {
+                val foreign = it is RedeemResult.Enrolled && it.nodes &&
+                    !TunnelJson.isOfNodes(Json.parseToJsonElement(it.tunnelJson).jsonObject, domain)
+                if (foreign) RedeemResult.Failed("the connection leads out of $domain") else it
+            }
             when (result) {
                 // Not on TokenRefused: the public host says that too while its page is closed, and the
                 // token may still be this key's.

@@ -22,7 +22,10 @@ import kotlin.time.Duration.Companion.seconds
 
 /** Whether a way into the network works. */
 interface WayTrial {
-    /** Tries [credentials] beside the tunnel in use, which goes on meanwhile. */
+    /**
+     * Tries [credentials] in a tunnel of its own. The tunnel in use goes on beside it, unless both lead to the same
+     * server: that knows the phone by its key, and answers only the tunnel that called last.
+     */
     suspend fun works(credentials: TunnelCredentials): Boolean
 
     /** Whether the tunnel in use gets an answer. */
@@ -47,18 +50,19 @@ class HttpsWayTrial(
     private val inUse = TunnelHttp.client(tunnel, base)
 
     override suspend fun works(credentials: TunnelCredentials): Boolean {
-        // Not cancelled half way: nobody would stop the tunnel then.
-        val tunnel = withContext(NonCancellable + Dispatchers.IO) {
-            try {
-                core.start(credentials.tunnelJson, credentials.privateKey)
-            } catch (e: Exception) {
-                log("tunnel: the trial could not start: ${e.message}")
-                null
-            }
-        } ?: return false
+        // Set where it starts: a cancelled withContext throws its result away, and nobody would stop the tunnel.
+        var started: RunningTunnel? = null
         val connections = ConnectionPool()
-        val client = TunnelHttp.client(base.newBuilder().connectionPool(connections).build(), { tunnel.proxyPort }, { tunnel.proxyPort })
         try {
+            withContext(NonCancellable + Dispatchers.IO) {
+                try {
+                    started = core.start(credentials.tunnelJson, credentials.privateKey)
+                } catch (e: Exception) {
+                    log("tunnel: the trial could not start: ${e.message}")
+                }
+            }
+            val port = started?.proxyPort ?: return false
+            val client = TunnelHttp.client(base.newBuilder().connectionPool(connections).build(), { port }, { port })
             return withTimeoutOrNull(limit) {
                 urls.forEach { while (!client.answers(it)) delay(AGAIN) }
                 true
@@ -66,7 +70,7 @@ class HttpsWayTrial(
         } finally {
             withContext(NonCancellable + Dispatchers.IO) {
                 try {
-                    tunnel.stop()
+                    started?.stop()
                 } catch (e: Exception) {
                     log("tunnel: the trial could not be stopped: ${e.message}")
                 }

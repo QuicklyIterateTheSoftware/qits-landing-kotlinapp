@@ -97,6 +97,26 @@ class RedeemClientTest {
     }
 
     @Test
+    fun `a tunnel through the nodes stays within the platform`() {
+        fun taken(right: String = "", wrong: String = "") =
+            TunnelJson.isOfNodes(Json.parseToJsonElement(Fixtures.nodesTunnel().replace(right, wrong)).jsonObject, "wohlben.eu")
+        val server = "public.platform.nodes.wohlben.eu"
+
+        assertTrue(taken())
+        for (good in listOf("public.ubuntu-16gb-fsn1-1.nodes.wohlben.eu", "Public.A.Nodes.Wohlben.EU", "wohlben.eu")) assertTrue(taken(server, good), good)
+        for (good in listOf("10.231.0.0/20", "10.231.64.0/20", "10.231.0.0/16\",\"10.231.7.0/24")) assertTrue(taken("10.231.0.0/16", good), good)
+        for (bad in listOf(
+            "evil.example.org", "46.224.171.33", "", "public.nodes.wohlben.eu", "public.a.nodes.wohlben.eu.evil.org", "public.a.nodes.evilwohlben.eu",
+            "a.nodes.wohlben.eu", "public.a b.nodes.wohlben.eu",
+        )) assertFalse(taken(server, bad), bad)
+        for (bad in listOf("8.0.0.0/8", "0.0.0.0/0", "10.0.0.0/8", "10.232.0.0/16", "10.231.0.0/33", "10.231.0.0", "10.231.0.0/16\",\"1.1.1.0/24")) {
+            assertFalse(taken("10.231.0.0/16", bad), bad)
+        }
+        assertFalse(taken("100.99.0.0/24", "192.168.0.0/16"))
+        assertFalse(taken("\"domain\":\"wohlben.eu\"", "\"domain\":\"example.org\""))
+    }
+
+    @Test
     fun `an answer that is no connection fails, without the token in the reason`() = runTest {
         for (body in listOf(
             "<html/>",

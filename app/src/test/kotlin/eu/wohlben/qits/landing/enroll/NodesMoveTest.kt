@@ -7,6 +7,7 @@ import eu.wohlben.qits.landing.auth.BearerInterceptor
 import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SessionStore
 import eu.wohlben.qits.landing.auth.TokenClient
+import eu.wohlben.qits.landing.tunnel.CallsUnderWay
 import eu.wohlben.qits.landing.tunnel.EdgeWatch
 import eu.wohlben.qits.landing.tunnel.HttpsWayTrial
 import eu.wohlben.qits.landing.tunnel.TunnelController
@@ -16,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -28,6 +30,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -47,28 +50,30 @@ class NodesMoveTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var now = 1_800_000_000_000
     private var revocations = 0
+    private var diskFull = false
     private val logged = CopyOnWriteArrayList<String>()
     private lateinit var phone: Phone
 
     /** The phone's parts over its files: a new one is the app started anew. */
     private inner class Phone {
-        val store = EnrollmentStore(File(dir, "enrollment.json"), wrapper) { logged += it }
-        val tunnel = TunnelController(estate.core, store, scope)
+        val store = EnrollmentStore(File(dir, "enrollment.json"), wrapper, SafeFiles { if (diskFull) throw IOException("No space left on device") }) { logged += it }
+        val tunnel: TunnelController = TunnelController(estate.core, store, scope, beforeStop = { session.awaitIdle() })
         val edge = EdgeWatch(tunnel)
-        val http = TunnelHttp.client(tunnel, estate.trusting()).newBuilder().addInterceptor(edge).build()
-        val session = AuthSession(
+        private val calls = CallsUnderWay()
+        val http = TunnelHttp.client(tunnel, estate.trusting()).newBuilder().addInterceptor(edge).eventListener(calls).build()
+        val session: AuthSession = AuthSession(
             TokenClient(http, "https://idp.qits.${FakeEstate.DOMAIN}/idp/token".toHttpUrl()),
             SessionStore(File(dir, "session.json"), wrapper),
         ).apply { restore() }
         private val authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
         val trial = HttpsWayTrial(estate.core, estate.trusting(), tunnel, HttpsWayTrial.urls(FakeEstate.DOMAIN), limit = 700.milliseconds)
+        private val ways = TunnelWays(tunnel, session, edge, calls, patience = 200.milliseconds)
         val move = NodesMove(
-            NodesClient(authenticated, NodesClient.base(FakeEstate.DOMAIN)), store, trial,
-            TunnelWays(tunnel, session, edge, http, patience = 200.milliseconds), { now }, { logged += it },
+            NodesClient(authenticated, NodesClient.base(FakeEstate.DOMAIN), FakeEstate.DOMAIN), store, trial, ways, { now }, { logged += it },
         )
         val refresher = TunnelRefresher(
             PeerTunnelClient(authenticated, PeerTunnelClient.base(FakeEstate.DOMAIN)), store, { session.isSignedIn },
-            onChanged = tunnel::credentialsChanged, onRevoked = { revocations++ }, move = move,
+            onChanged = { ways.switch {} }, onRevoked = { revocations++ }, move = move,
         )
 
         fun refresh(): RefreshOutcome = runBlocking { refresher.refresh() }
@@ -379,7 +384,7 @@ class NodesMoveTest {
 
     @Test
     fun `a phone that joined the nodes is out once they removed it`() {
-        phone.store.save(Enrollment(Fixtures.PEER_ID, "pixel-8", Fixtures.nodesTunnel(), Fixtures.PRIVATE_KEY, nodesOnly = true))
+        phone.store.save(Enrollment(Fixtures.PEER_ID, "pixel-8", Fixtures.nodesTunnel(domain = FakeEstate.DOMAIN), Fixtures.PRIVATE_KEY, nodesOnly = true))
         phone = started()
         estate.entrance = true
         estate.deviceRemoved = false
@@ -393,7 +398,7 @@ class NodesMoveTest {
     @Test
     fun `a changed tunnel of the nodes is taken once it has worked`() {
         moved()
-        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("other")
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("other", FakeEstate.DOMAIN)
         val portOf = estate.core.portOf
         val dead = ConnectProxy(1).apply { silent = true }
         estate.core.portOf = { if ("public.other" in it) dead.port else portOf(it) }
@@ -441,6 +446,159 @@ class NodesMoveTest {
         held.countDown()
         assertEquals(200, answered.get())
         assertEquals(RefreshOutcome.UPDATED, phone.refresh(), "the next round moves it")
+    }
+
+    @Test
+    fun `a download whose bytes still come is not cut by the move`() {
+        estate.entrance = true
+        val download = phone.http.newCall(okhttp3.Request.Builder().url("https://idp.qits.${FakeEstate.DOMAIN}/apk").build()).execute()
+
+        assertEquals(RefreshOutcome.UNCHANGED, phone.refresh())
+        assertFalse(phone.onNodes)
+        assertTrue(download.body.string().isNotEmpty())
+        assertEquals(RefreshOutcome.UPDATED, phone.refresh())
+    }
+
+    @Test
+    fun `a changed config is tried with the tunnel in use down, and no token is sent before one is up again`() {
+        moved()
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("other", FakeEstate.DOMAIN)
+        val portOf = estate.core.portOf
+        val dead = ConnectProxy(1).apply { silent = true }
+        val besides = CopyOnWriteArrayList<Int>()
+        val early = CopyOnWriteArrayList<Int>()
+        for (works in listOf(false, true)) {
+            var renewal: Thread? = null
+            val before = estate.count("POST /idp/token")
+            estate.core.portOf = { json ->
+                if ("public.other" in json && renewal == null) {
+                    // One server, one key: it would answer only the tunnel that called last.
+                    besides += estate.core.tunnels.count { it.isRunning }
+                    renewal = kotlin.concurrent.thread { phone.session.renewAfterRejection("access-1") }
+                    Thread.sleep(200)
+                }
+                early += estate.count("POST /idp/token") - before
+                if ("public.other" in json && !works) dead.port else portOf(json)
+            }
+
+            assertEquals(if (works) RefreshOutcome.UPDATED else RefreshOutcome.FAILED, phone.refresh())
+            renewal!!.join()
+
+            assertEquals(1, estate.count("POST /idp/token") - before)
+            assertEquals(works, "public.other" in phone.store.current()!!.tunnelJson)
+            assertEquals(1, estate.core.tunnels.count { it.isRunning })
+        }
+        assertEquals(listOf(0, 0), besides)
+        assertEquals(setOf(0), early.toSet())
+        assertStays()
+        dead.close()
+    }
+
+    @Test
+    fun `leaving the app ends the trial of a changed config`() {
+        moved()
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("other", FakeEstate.DOMAIN)
+        val portOf = estate.core.portOf
+        estate.core.portOf = { json -> portOf(json).also { if ("public.other" in json) phone.tunnel.onStop(nobody) } }
+
+        assertEquals(RefreshOutcome.FAILED, phone.refresh())
+
+        assertFalse("public.other" in phone.store.current()!!.tunnelJson)
+        assertEquals(0, estate.core.tunnels.count { it.isRunning })
+    }
+
+    @Test
+    fun `the tunnel goes down in the background only after the answer to a token call`() {
+        val running = CopyOnWriteArrayList<Boolean>()
+        val asked = java.util.concurrent.CountDownLatch(1)
+        val call = kotlin.concurrent.thread {
+            phone.session.whileIdle {
+                asked.countDown()
+                Thread.sleep(300)
+                running += estate.core.tunnels.last().isRunning
+            }
+        }
+        asked.await()
+        phone.tunnel.onStop(nobody)
+        call.join()
+
+        assertEquals(listOf(true), running)
+        await { !estate.core.tunnels.last().isRunning }
+    }
+
+    @Test
+    fun `a full disk does not keep the phone on a dead way`() {
+        moved()
+        silence(estate.nodesWay)
+        diskFull = true
+        phone.look()
+        now += 3.minutes.inWholeMilliseconds
+        phone.look()
+
+        assertFalse(phone.onNodes)
+        assertEquals(estate.proxy.port, phone.proxyPort)
+        assertStays()
+    }
+
+    @Test
+    fun `the nodes are not asked to take the phone while that cannot be noted`() {
+        estate.entrance = true
+        diskFull = true
+
+        assertEquals(RefreshOutcome.UNCHANGED, phone.refresh())
+        assertEquals(0, estate.count("POST /nodes/api/devices"))
+    }
+
+    @Test
+    fun `a config that leads out of the platform is not tried`() {
+        estate.entrance = true
+        val good = Fixtures.nodesConnection(domain = FakeEstate.DOMAIN)
+        for ((right, wrong) in listOf(
+            "public.platform.nodes.example.test:27812" to "evil.example.org:53",
+            "10.231.0.0/16" to "8.0.0.0/8",
+        )) {
+            estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to good.replace(right, wrong)
+            assertEquals(RefreshOutcome.UNCHANGED, phone.refresh())
+        }
+        assertEquals(1, estate.core.starts.get())
+        assertFalse(phone.onNodes)
+    }
+
+    @Test
+    fun `without a network the trials become rare, and the network coming back is looked at at once`() {
+        moved()
+        silence(estate.nodesWay)
+        silence(estate.proxy)
+        phone.look()
+        now += 3.minutes.inWholeMilliseconds
+        val before = estate.core.starts.get()
+        repeat(60) {
+            phone.look()
+            now += 10_000
+        }
+        assertEquals(4, estate.core.starts.get() - before, "after 0, 1, 3 and 7 minutes of ten")
+
+        val watching = scope.launch { phone.move.watch(phone.tunnel.inFront) }
+        Thread.sleep(500)
+        assertEquals(4, estate.core.starts.get() - before)
+        phone.move.networkBack()
+        await { estate.core.starts.get() - before == 5 }
+        estate.proxy.silent = false
+        phone.move.networkBack()
+        await { !phone.onNodes }
+        watching.cancel()
+    }
+
+    private fun await(what: () -> Boolean) {
+        val until = System.currentTimeMillis() + 5_000
+        while (!what()) {
+            check(System.currentTimeMillis() < until) { "it did not come" }
+            Thread.sleep(10)
+        }
+    }
+
+    private val nobody = object : androidx.lifecycle.LifecycleOwner {
+        override val lifecycle get() = error("unused")
     }
 
     private fun <T> underWay(block: () -> T): java.util.concurrent.Future<T> {

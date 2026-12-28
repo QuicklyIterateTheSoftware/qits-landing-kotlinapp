@@ -45,9 +45,14 @@ sealed interface RegisterResult {
 
 /**
  * The devices of the nodes (qits-5348) at `https://nodes.<domain>`, asked as the signed-in person through the
- * tunnel in use: [client] is `QitsApp.authenticated`.
+ * tunnel in use: [client] is `QitsApp.authenticated`. [domain] is the app's own.
  */
-class NodesClient(private val client: OkHttpClient, private val base: HttpUrl) {
+class NodesClient(
+    private val client: OkHttpClient,
+    private val base: HttpUrl,
+    private val domain: String,
+    private val log: (String) -> Unit = {},
+) {
     private class Answer(val code: Int, val body: JsonObject?) {
         fun text(name: String): String? = body?.get(name)?.let { it as? JsonPrimitive }?.contentOrNull
         val said: String get() = "HTTP $code ${text("code").orEmpty()}".trim()
@@ -90,12 +95,17 @@ class NodesClient(private val client: OkHttpClient, private val base: HttpUrl) {
         }
     }
 
-    /** The tunnel of the phone, as the core takes it, or null: the entrance is off, or the answer is none. */
+    /** The tunnel of the phone, as the core takes it, or null: the entrance is off, or the answer is none of this platform. */
     suspend fun tunnel(id: String): String? {
         val answer = call("devices/$id/connection") ?: return null
         if (answer.code != 200 || answer.body == null) return null
         return try {
-            TunnelJson.ofNodes(answer.body).takeIf { TunnelJson.peerId(it) == id }?.toString()
+            val tunnel = TunnelJson.ofNodes(answer.body)
+            if (!TunnelJson.isOfNodes(tunnel, domain)) {
+                log("nodes: their config leads out of the platform; it is not taken")
+                return null
+            }
+            tunnel.takeIf { TunnelJson.peerId(it) == id }?.toString()
         } catch (e: IllegalArgumentException) {
             null
         }

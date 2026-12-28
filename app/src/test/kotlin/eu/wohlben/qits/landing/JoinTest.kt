@@ -80,11 +80,11 @@ class JoinTest {
 
     private fun walk(step: String, page: (okhttp3.HttpUrl) -> okhttp3.HttpUrl): SessionState {
         val log: (String) -> Unit = { logged += it }
-        val store = EnrollmentStore(File(dir, "enrollment.json"), FakeKeyWrapper(), log)
+        val store = EnrollmentStore(File(dir, "enrollment.json"), FakeKeyWrapper(), log = log)
         val tunnel = TunnelController(core, store, scope, log)
         val session = AuthSession(
             TokenClient(TunnelHttp.client(tunnel, idp.client), AndroidClient.tokenUrl(Fixtures.DOMAIN)),
-            SessionStore(File(dir, "session.json"), FakeKeyWrapper(), log),
+            SessionStore(File(dir, "session.json"), FakeKeyWrapper(), log = log),
             log = log,
         )
         val signIn = SignIn(session, AndroidClient.authorizeUrl(Fixtures.DOMAIN), scope, log)

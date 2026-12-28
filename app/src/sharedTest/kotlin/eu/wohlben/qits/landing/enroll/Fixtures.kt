@@ -46,17 +46,17 @@ object Fixtures {
     """.trimIndent()
 
     /** The nodes' `getDeviceConnection` (golden master `an-entrance-for-devices-asked-by-the-person`), of this phone. */
-    fun nodesConnection(node: String = "platform") = """
-        {"device":"$PEER_ID","address":"100.99.0.1","addressRange":"100.99.0.0/24","dns":"10.231.0.1","domain":"wohlben.eu",
+    fun nodesConnection(node: String = "platform", domain: String = DOMAIN) = """
+        {"device":"$PEER_ID","address":"100.99.0.1","addressRange":"100.99.0.0/24","dns":"10.231.0.1","domain":"$domain",
          "mtu":1280,"publicKey":"AAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc=",
-         "endpoint":"public.$node.nodes.wohlben.eu:27812","allowedIps":["10.231.0.0/16"],"config":"# unused"}
+         "endpoint":"public.$node.nodes.$domain:27812","allowedIps":["10.231.0.0/16"],"config":"# unused"}
     """.trimIndent()
 
     /** [nodesConnection] as the tunnel core takes it. */
-    fun nodesTunnel(node: String = "platform") = """
+    fun nodesTunnel(node: String = "platform", domain: String = DOMAIN) = """
         {"peerId":"$PEER_ID","tunnelIp":"100.99.0.1","edge":{"publicKey":"AAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc=",
-         "publicAddress":"public.$node.nodes.wohlben.eu","listenPort":27812,"dnsAddress":"10.231.0.1","tunnelCidr":"100.99.0.0/24",
-         "mtu":1280,"domain":"wohlben.eu","routedCidrs":["10.231.0.0/16"]}}
+         "publicAddress":"public.$node.nodes.$domain","listenPort":27812,"dnsAddress":"10.231.0.1","tunnelCidr":"100.99.0.0/24",
+         "mtu":1280,"domain":"$domain","routedCidrs":["10.231.0.0/16"]}}
     """.trimIndent()
 
     /** The nodes' `getDevice`, of this phone. */

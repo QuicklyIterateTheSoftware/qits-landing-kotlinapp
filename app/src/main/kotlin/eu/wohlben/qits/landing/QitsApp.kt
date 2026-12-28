@@ -23,6 +23,7 @@ import eu.wohlben.qits.landing.enroll.TunnelRefresher
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.StoredPaneChoices
 import eu.wohlben.qits.landing.releases.ReleaseClient
+import eu.wohlben.qits.landing.tunnel.CallsUnderWay
 import eu.wohlben.qits.landing.tunnel.EdgeWatch
 import eu.wohlben.qits.landing.tunnel.GomobileTunnelCore
 import eu.wohlben.qits.landing.tunnel.HttpsWayTrial
@@ -30,6 +31,7 @@ import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.tunnel.TunnelCore
 import eu.wohlben.qits.landing.tunnel.TunnelHttp
 import eu.wohlben.qits.landing.tunnel.TunnelWays
+import eu.wohlben.qits.landing.tunnel.whenNetworkIsBack
 import eu.wohlben.qits.landing.update.ApkDownloader
 import eu.wohlben.qits.landing.update.ApkStore
 import eu.wohlben.qits.landing.update.SelfUpdate
@@ -145,14 +147,16 @@ open class QitsApp : Application() {
         super.onCreate()
         val log: (String) -> Unit = { Log.i(TAG, it) }
         val direct = ApkStore.directClient()
-        enrollment = EnrollmentStore(File(privateFiles, "enrollment.json"), AndroidKeystoreWrapper(), log)
+        enrollment = EnrollmentStore(File(privateFiles, "enrollment.json"), AndroidKeystoreWrapper(), log = log)
         val core = tunnelCore(log)
-        tunnel = TunnelController(core, enrollment, scope, log)
+        // The answer to a token refresh is awaited before the tunnel goes: losing it ends the sign-in.
+        tunnel = TunnelController(core, enrollment, scope, log, beforeStop = { session.awaitIdle() })
         edge = EdgeWatch(tunnel)
-        http = TunnelHttp.client(tunnel, baseClient()).newBuilder().addInterceptor(edge).build()
+        val calls = CallsUnderWay()
+        http = TunnelHttp.client(tunnel, baseClient()).newBuilder().addInterceptor(edge).eventListener(calls).build()
         session = AuthSession(
             tokens = TokenClient(http, AndroidClient.tokenUrl(info.domain)),
-            store = SessionStore(File(privateFiles, "session.json"), AndroidKeystoreWrapper(SESSION_KEY_ALIAS), log),
+            store = SessionStore(File(privateFiles, "session.json"), AndroidKeystoreWrapper(SESSION_KEY_ALIAS), log = log),
             log = log,
         )
         authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
@@ -181,18 +185,19 @@ open class QitsApp : Application() {
             // A session without its peer is bound to a peer that is gone: drop it.
             if (!enrollment.isEnrolled && session.isSignedIn) session.signOut()
         }
+        val ways = TunnelWays(tunnel, session, edge, calls) { if (session.isSignedIn) panes.loadProjects() }
         val move = NodesMove(
-            nodes = NodesClient(authenticated, NodesClient.base(info.domain)),
+            nodes = NodesClient(authenticated, NodesClient.base(info.domain), info.domain, log),
             store = enrollment,
             trial = HttpsWayTrial(core, baseClient(), tunnel, HttpsWayTrial.urls(info.domain), log = log),
-            ways = TunnelWays(tunnel, session, edge, http) { if (session.isSignedIn) panes.loadProjects() },
+            ways = ways,
             log = log,
         )
         tunnelRefresher = TunnelRefresher(
             client = PeerTunnelClient(authenticated, PeerTunnelClient.base(info.domain)),
             store = enrollment,
             signedIn = { session.isSignedIn },
-            onChanged = tunnel::credentialsChanged,
+            onChanged = { ways.switch {} },
             onRevoked = enroller::revoked,
             log = log,
             move = move,
@@ -225,6 +230,7 @@ open class QitsApp : Application() {
             tunnel.state.collect { if (it is TunnelController.State.Stopped) http.connectionPool.evictAll() }
         }
         scope.launch { move.watch(tunnel.inFront) }
+        whenNetworkIsBack(this, log, move::networkBack)
         ProcessLifecycleOwner.get().lifecycle.addObserver(tunnel)
 
         installer = SystemApkInstaller(this)

@@ -45,17 +45,23 @@ data class NodesWay(
 /**
  * The enrollment in app-private storage, one JSON file: the peer id, its name, the tunnel JSON, and
  * the private key sealed by [wrapper] (its IV and ciphertext, base64). An invitation's token is sealed
- * the same way: it is worth an account. The plain key and token exist only in memory. Writes go to a temporary file renamed over the old one, so a crash leaves either.
+ * the same way: it is worth an account. The plain key and token exist only in memory. A crash while writing leaves
+ * the old file or the new one ([SafeFiles]).
  *
  * **Two networks** (qits-5348). `enrollment.json` keeps the way through qits-network-access, and the one
  * through the nodes is beside it in `nodes.json` ([NodesWay]), which says which of them is in use. An app
- * from before does not know that file: it finds its enrollment as it left it.
+ * from before does not know that file: it finds its enrollment as it left it. Once the old entry has ended,
+ * `nodes.json` is the only way in, so there is a second copy of it, `nodes-copy.json`.
  *
  * It is the tunnel's [TunnelCredentialsSource]: [current] opens the key on every start, off the
  * main thread.
  */
-class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, private val log: (String) -> Unit = {}) :
-    TunnelCredentialsSource {
+class EnrollmentStore(
+    private val file: File,
+    private val wrapper: KeyWrapper,
+    private val files: SafeFiles = SafeFiles(),
+    private val log: (String) -> Unit = {},
+) : TunnelCredentialsSource {
 
     @Serializable
     private data class Stored(
@@ -78,6 +84,10 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     private data class SealedJoining(val iv: String, val ciphertext: String)
 
     private val nodesFile = File(file.parentFile, "nodes.json")
+    private val nodesCopy = File(file.parentFile, "nodes-copy.json")
+
+    /** The way through the nodes that could not be written, as on a full disk. It counts until the app ends. */
+    private var unsaved: NodesWay? = null
 
     /** Beside [file], whose presence says that the phone is enrolled. */
     private val joiningFile = File(file.parentFile, "joining.json")
@@ -91,7 +101,7 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     fun save(enrollment: Enrollment) {
         val sealed = wrapper.seal(enrollment.privateKey.toByteArray(Charsets.UTF_8))
         val invitation = enrollment.invitation?.let { wrapper.seal(it.toByteArray(Charsets.UTF_8)) }
-        nodesFile.delete()
+        forgetNodes()
         if (enrollment.nodesOnly) {
             writeNodes(NodesWay(enrollment.peerId, enrollment.tunnelJson, inUse = true, asked = true))
         }
@@ -116,26 +126,59 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     @Synchronized
     fun oldTunnel(): String? = read()?.tunnelJson?.takeIf { it != NODES_ONLY }
 
-    /** Changes the way through the nodes. Nothing happens once [peerId] is not the enrollment any more. */
+    /**
+     * Changes the way through the nodes. Nothing happens once [peerId] is not the enrollment any more. The change
+     * counts also when it cannot be written: a phone with a full disk has to get off a dead way too. True when it
+     * is written.
+     */
     @Synchronized
-    fun changeNodesWay(peerId: String, change: (NodesWay) -> NodesWay) {
-        val stored = read()?.takeIf { it.peerId == peerId } ?: return
+    fun changeNodesWay(peerId: String, change: (NodesWay) -> NodesWay): Boolean {
+        val stored = read()?.takeIf { it.peerId == peerId } ?: return false
         val before = nodesOf(stored)
         val after = change(before ?: NodesWay(peerId))
-        if (after != before) writeNodes(after)
+        if (after == before && unsaved == null) return true
+        return try {
+            writeNodes(after)
+            unsaved = null
+            true
+        } catch (e: Exception) {
+            log("enrollment: ${nodesFile.name} cannot be written (${e.javaClass.simpleName}); kept in memory")
+            unsaved = after
+            false
+        }
     }
 
-    private fun nodesOf(stored: Stored): NodesWay? {
-        if (!nodesFile.isFile) return null
+    private fun nodesOf(stored: Stored): NodesWay? =
+        listOf({ unsaved }, { readNodes(nodesFile) }, { readNodes(nodesCopy) })
+            .firstNotNullOfOrNull { read -> read()?.takeIf { it.peerId == stored.peerId } }
+
+    private fun readNodes(from: File): NodesWay? {
+        if (!from.isFile) return null
         return try {
-            json.decodeFromString<NodesWay>(nodesFile.readText()).takeIf { it.peerId == stored.peerId }
+            json.decodeFromString<NodesWay>(from.readText())
         } catch (e: Exception) {
-            log("enrollment: ${nodesFile.name} is unreadable (${e.javaClass.simpleName})")
+            log("enrollment: ${from.name} is unreadable (${e.javaClass.simpleName})")
             null
         }
     }
 
-    private fun writeNodes(way: NodesWay) = write(nodesFile, json.encodeToString(NodesWay.serializer(), way))
+    private fun writeNodes(way: NodesWay) {
+        files.write(nodesFile, json.encodeToString(NodesWay.serializer(), way))
+        // Each silence rewrites the file, but not the copy: that has only what the phone needs to get in.
+        val copy = way.copy(silentSince = null)
+        if (readNodes(nodesCopy) == copy) return
+        try {
+            files.write(nodesCopy, json.encodeToString(NodesWay.serializer(), copy))
+        } catch (e: Exception) {
+            log("enrollment: ${nodesCopy.name} cannot be written (${e.javaClass.simpleName})")
+        }
+    }
+
+    private fun forgetNodes() {
+        unsaved = null
+        nodesFile.delete()
+        nodesCopy.delete()
+    }
 
     /**
      * Replaces the stored tunnel JSON of qits-network-access (a refresh); the key stays as it is. True when it
@@ -195,7 +238,7 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
         if (joining.isEmpty()) return clearJoining()
         val sealed = wrapper.seal(json.encodeToString(joining).toByteArray(Charsets.UTF_8))
         val stored = SealedJoining(B64.encodeToString(sealed.iv), B64.encodeToString(sealed.ciphertext))
-        write(joiningFile, json.encodeToString(SealedJoining.serializer(), stored))
+        files.write(joiningFile, json.encodeToString(SealedJoining.serializer(), stored))
     }
 
     private fun hash(token: String): String =
@@ -233,7 +276,7 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     @Synchronized
     fun clear() {
         file.delete()
-        nodesFile.delete()
+        forgetNodes()
     }
 
     override fun current(): TunnelCredentials? = load()?.let { TunnelCredentials(it.tunnelJson, it.privateKey) }
@@ -255,17 +298,7 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
         false
     }
 
-    private fun write(stored: Stored) = write(file, json.encodeToString(Stored.serializer(), stored))
-
-    private fun write(target: File, text: String) {
-        target.parentFile?.mkdirs()
-        val temp = File(target.parentFile, "${target.name}.tmp")
-        temp.writeText(text)
-        if (!temp.renameTo(target)) {
-            temp.delete()
-            error("cannot write ${target.name}")
-        }
-    }
+    private fun write(stored: Stored) = files.write(file, json.encodeToString(Stored.serializer(), stored))
 
     private companion object {
         /**

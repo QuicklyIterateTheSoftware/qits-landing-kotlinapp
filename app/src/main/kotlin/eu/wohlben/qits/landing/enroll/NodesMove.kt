@@ -4,13 +4,14 @@ import eu.wohlben.qits.landing.tunnel.TunnelCredentials
 import eu.wohlben.qits.landing.tunnel.WayTrial
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -28,6 +29,12 @@ interface Ways {
 
     /** Stores the other way with [change] and restarts the tunnel with it. */
     suspend fun switch(change: () -> Unit)
+
+    /**
+     * Runs [trial] with the tunnel in use down, and starts it again after that: with [change] when the trial was
+     * good, else as it was. No token call can begin before that is done.
+     */
+    suspend fun tryInstead(trial: suspend () -> Boolean, change: () -> Unit): Boolean
 }
 
 /** What one [NodesMove.refresh] found. */
@@ -50,6 +57,18 @@ class NodesMove(
 ) {
     private val lock = Mutex()
 
+    /** There is a network again: something to do for a [watch] that waits. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    /** How long to wait after the next trial that fails, and until when after the last one. */
+    private var pause = CALM
+    private var trialAt = 0L
+
+    /** The phone's network came back. The pauses between trials were for a phone without one. */
+    fun networkBack() {
+        wake.trySend(Unit)
+    }
+
     /** Runs [block] with nothing else here deciding about the way. */
     suspend fun <T> alone(block: suspend () -> T): T = lock.withLock { block() }
 
@@ -65,7 +84,7 @@ class NodesMove(
         if (!nodes.entranceIsOpen()) return false
         val name = withContext(Dispatchers.IO) { store.load() }?.name ?: return false
         // Written before it is asked: when the answer gets lost, the phone may be registered all the same.
-        change(peerId) { it.copy(asked = true) }
+        if (!change(peerId) { it.copy(asked = true) }) return false
         when (val result = nodes.register(peerId, name, publicKey)) {
             RegisterResult.Registered -> Unit
             RegisterResult.Removed -> {
@@ -98,9 +117,11 @@ class NodesMove(
         }
         val tunnel = nodes.tunnel(peerId) ?: return NodesRefresh.FAILED
         if (way()?.tunnelJson?.let { store.sameJson(it, tunnel) } == true) return NodesRefresh.UNCHANGED
-        if (!works(tunnel)) return NodesRefresh.FAILED
-        ways.switch { store.changeNodesWay(peerId) { it.copy(tunnelJson = tunnel) } }
-        return NodesRefresh.UPDATED
+        // The trial leads to the same server with the same key, which cuts the tunnel in use.
+        if (!ways.quiet()) return NodesRefresh.FAILED
+        val taken = ways.tryInstead({ works(tunnel) }) { store.changeNodesWay(peerId) { it.copy(tunnelJson = tunnel) } }
+        if (!taken) log("nodes: the changed config does not work; keeping the current one")
+        return if (taken) NodesRefresh.UPDATED else NodesRefresh.FAILED
     }
 
     /**
@@ -155,7 +176,7 @@ class NodesMove(
                 log("nodes: looking after the way failed: ${e.javaClass.simpleName}")
                 CALM
             }
-            delay(next)
+            if (withTimeoutOrNull(next) { wake.receive() } != null) trialsAnew()
         }
     }
 
@@ -170,14 +191,22 @@ class NodesMove(
             ?: return if (failed) UNEASY else CALM
         if (trial.inUseAnswers()) {
             change(way.peerId) { it.copy(silentSince = null) }
+            trialsAnew()
             return CALM
         }
         // Stored, so that several short looks at the app count together.
         val now = clock()
         val since = way.silentSince?.takeIf { it <= now } ?: now
         change(way.peerId) { it.copy(silentSince = since) }
-        // Asked once more at the end: the phone's own network may have come back in between.
-        if (now - since >= SILENCE.inWholeMilliseconds && works(other) && !trial.inUseAnswers()) {
+        if (now - since < SILENCE.inWholeMilliseconds || trialAt - now in 1..LONGEST.inWholeMilliseconds) return UNEASY
+        if (!works(other)) {
+            // Most likely the phone has no network, and each trial is a tunnel.
+            trialAt = clock() + pause.inWholeMilliseconds
+            pause = minOf(pause * 2, LONGEST)
+            return UNEASY
+        }
+        // Asked once more: the phone's own network may have come back in between.
+        if (!trial.inUseAnswers()) {
             log("nodes: the way in use is silent, going ${if (way.inUse) "back to the old one" else "through the nodes"}")
             ways.switch {
                 store.changeNodesWay(way.peerId) {
@@ -189,6 +218,11 @@ class NodesMove(
         return UNEASY
     }
 
+    private fun trialsAnew() {
+        pause = CALM
+        trialAt = 0
+    }
+
     private suspend fun works(tunnelJson: String): Boolean {
         val key = withContext(Dispatchers.IO) { store.load() }?.privateKey ?: return false
         return trial.works(TunnelCredentials(tunnelJson, key))
@@ -196,7 +230,7 @@ class NodesMove(
 
     private suspend fun way(): NodesWay? = withContext(Dispatchers.IO) { store.nodesWay() }
 
-    private suspend fun change(peerId: String, change: (NodesWay) -> NodesWay) =
+    private suspend fun change(peerId: String, change: (NodesWay) -> NodesWay): Boolean =
         withContext(Dispatchers.IO) { store.changeNodesWay(peerId, change) }
 
     private fun tomorrow() = clock() + PAUSE.inWholeMilliseconds
@@ -211,6 +245,9 @@ class NodesMove(
         val SILENCE: Duration = 3.minutes
         val PAUSE: Duration = 24.hours
         internal val CALM: Duration = 1.minutes
+
+        /** The longest pause between two trials while nothing answers. */
+        internal val LONGEST: Duration = 5.minutes
         internal val UNEASY: Duration = 10.seconds
     }
 }

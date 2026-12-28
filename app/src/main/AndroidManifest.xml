@@ -4,6 +4,8 @@
 
     <!-- The tunnel core's WireGuard socket; every call goes through its local proxy. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To look at the tunnel at once when the phone has a network again. Granted at install. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- The self-update: the app installs its own newer APK from the public apk store. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Without it Android asks for a confirmation at every self-update. Granted at install, no

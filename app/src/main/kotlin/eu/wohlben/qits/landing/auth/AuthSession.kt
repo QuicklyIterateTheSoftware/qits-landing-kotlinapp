@@ -108,7 +108,7 @@ class AuthSession(
      * spent token, and the idp ends the sign-in when that is used again.
      */
     @Synchronized
-    fun whileIdle(block: () -> Unit) = block()
+    fun <T> whileIdle(block: () -> T): T = block()
 
     /** Drops both tokens: sign out, or the idp ended the session ([expired]). */
     @Synchronized

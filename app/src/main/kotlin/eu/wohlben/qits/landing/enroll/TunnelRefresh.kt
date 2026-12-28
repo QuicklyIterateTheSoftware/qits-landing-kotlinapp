@@ -169,8 +169,8 @@ enum class RefreshOutcome {
 /**
  * Keeps the stored tunnel JSON current, as the CLI keeps its companion's (the app's peer is
  * managed `CLIENT`): asks network-access for the peer (`getPeer`: still ACTIVE?) and its tunnel
- * (`getPeerTunnel`). A changed tunnel is stored and [onChanged] (the controller's
- * `credentialsChanged`) restarts the tunnel on it; a revoked or unknown peer calls [onRevoked],
+ * (`getPeerTunnel`). A changed tunnel is stored and [onChanged] restarts the tunnel on it, while no
+ * token call is under way; a revoked or unknown peer calls [onRevoked],
  * which drops the enrollment and the session. Anything else keeps the current config.
  * [signedIn] false calls nothing: both reads need the person's bearer.
  *
@@ -181,7 +181,7 @@ class TunnelRefresher(
     private val client: PeerTunnelClient,
     private val store: EnrollmentStore,
     private val signedIn: () -> Boolean,
-    private val onChanged: () -> Unit,
+    private val onChanged: suspend () -> Unit,
     private val onRevoked: () -> Unit,
     private val log: (String) -> Unit = {},
     private val move: NodesMove? = null,

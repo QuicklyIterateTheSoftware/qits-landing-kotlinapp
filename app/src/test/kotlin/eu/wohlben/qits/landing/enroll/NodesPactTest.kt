@@ -111,7 +111,7 @@ class NodesPactTest {
     fun removed(builder: PactDslWithProvider): V4Pact =
         device(builder, REMOVED, "whether the nodes removed this phone: getDevice") { stringType("removedAt", "2026-01-01T00:00:00Z") }
 
-    private fun client(server: MockServer) = NodesClient(OkHttpClient(), "${server.getUrl()}/".toHttpUrl())
+    private fun client(server: MockServer) = NodesClient(OkHttpClient(), "${server.getUrl()}/".toHttpUrl(), "example.org")
 
     @Test
     @PactTestFor(pactMethod = "entrance")
