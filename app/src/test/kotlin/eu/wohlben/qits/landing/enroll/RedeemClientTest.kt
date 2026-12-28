@@ -2,6 +2,7 @@ package eu.wohlben.qits.landing.enroll
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
@@ -104,16 +105,41 @@ class RedeemClientTest {
 
         assertTrue(taken())
         for (good in listOf("public.ubuntu-16gb-fsn1-1.nodes.wohlben.eu", "Public.A.Nodes.Wohlben.EU", "wohlben.eu")) assertTrue(taken(server, good), good)
-        for (good in listOf("10.231.0.0/20", "10.231.64.0/20", "10.231.0.0/16\",\"10.231.7.0/24")) assertTrue(taken("10.231.0.0/16", good), good)
+        fun many(count: Int) = List(count) { "10.231.$it.0/24" }.joinToString("\",\"")
+        for (good in listOf(
+            "10.231.0.0/20", "10.0.0.0/16", "10.255.0.0/16", "172.16.0.0/16", "172.31.0.0/16", "192.168.0.0/16", "100.64.0.0/16", "100.127.0.0/16",
+            "10.231.0.0/16\",\"172.16.0.0/20", many(16),
+        )) assertTrue(taken("10.231.0.0/16", good), good)
         for (bad in listOf(
             "evil.example.org", "46.224.171.33", "", "public.nodes.wohlben.eu", "public.a.nodes.wohlben.eu.evil.org", "public.a.nodes.evilwohlben.eu",
             "a.nodes.wohlben.eu", "public.a b.nodes.wohlben.eu",
         )) assertFalse(taken(server, bad), bad)
-        for (bad in listOf("8.0.0.0/8", "0.0.0.0/0", "10.0.0.0/8", "10.232.0.0/16", "10.231.0.0/33", "10.231.0.0", "10.231.0.0/16\",\"1.1.1.0/24")) {
+        for (bad in listOf(
+            "8.0.0.0/8", "0.0.0.0/0", "0.0.0.0/1", "10.0.0.0/8", "10.230.0.0/15", "11.0.0.0/16", "172.15.0.0/16", "172.32.0.0/16", "192.169.0.0/16",
+            "100.63.0.0/16", "100.128.0.0/16", "8.8.8.8/32", many(17), "10.231.0.0/33", "10.231.0.0", "10.231.0.0/16\",\"1.1.1.0/24",
+        )) {
             assertFalse(taken("10.231.0.0/16", bad), bad)
         }
         assertFalse(taken("100.99.0.0/24", "192.168.0.0/16"))
         assertFalse(taken("\"domain\":\"wohlben.eu\"", "\"domain\":\"example.org\""))
+    }
+
+    @Test
+    fun `a route that covers the phone's own Wi-Fi is left out, and the others stay`() {
+        val logged = mutableListOf<String>()
+        val tunnel = Json.parseToJsonElement(
+            Fixtures.nodesTunnel().replace("\"10.231.0.0/16\"", "\"10.231.0.0/16\",\"192.168.0.0/16\",\"172.16.0.0/20\""),
+        ).jsonObject
+        fun routes(vararg wifi: String) = TunnelJson.besideWifi(tunnel, wifi.toList()) { logged += it }
+            ?.getValue("edge")?.jsonObject?.getValue("routedCidrs")?.jsonArray?.map { it.jsonPrimitive.content }
+
+        val all = listOf("10.231.0.0/16", "192.168.0.0/16", "172.16.0.0/20")
+        for (elsewhere in listOf(emptyArray(), arrayOf("10.0.0.7/24"), arrayOf("172.16.16.4/24"))) assertEquals(all, routes(*elsewhere))
+        assertEquals(emptyList<String>(), logged)
+
+        assertEquals(all - "192.168.0.0/16", routes("192.168.1.23/24"))
+        assertTrue("192.168.0.0/16" in logged.single())
+        assertNull(routes("10.231.5.9/24"), "the DNS server is behind that one")
     }
 
     @Test

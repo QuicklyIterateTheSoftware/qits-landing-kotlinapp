@@ -51,6 +51,7 @@ class NodesMoveTest {
     private var now = 1_800_000_000_000
     private var revocations = 0
     private var diskFull = false
+    private var wifi = emptyList<String>()
     private val logged = CopyOnWriteArrayList<String>()
     private lateinit var phone: Phone
 
@@ -69,7 +70,7 @@ class NodesMoveTest {
         val trial = HttpsWayTrial(estate.core, estate.trusting(), tunnel, HttpsWayTrial.urls(FakeEstate.DOMAIN), limit = 700.milliseconds)
         val ways = TunnelWays(tunnel, session, edge, calls, patience = 200.milliseconds)
         val move = NodesMove(
-            NodesClient(authenticated, NodesClient.base(FakeEstate.DOMAIN), FakeEstate.DOMAIN), store, trial, ways, { now }, { logged += it },
+            NodesClient(authenticated, NodesClient.base(FakeEstate.DOMAIN), FakeEstate.DOMAIN, wifi = { wifi }), store, trial, ways, { now }, { logged += it },
         )
         val refresher = TunnelRefresher(
             PeerTunnelClient(authenticated, PeerTunnelClient.base(FakeEstate.DOMAIN)), store, { session.isSignedIn },
@@ -583,6 +584,28 @@ class NodesMoveTest {
         }
         assertEquals(1, estate.core.starts.get())
         assertFalse(phone.onNodes)
+    }
+
+    @Test
+    fun `in a Wi-Fi with the addresses of a route the phone does without it, and has it again elsewhere`() {
+        estate.entrance = true
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] =
+            200 to Fixtures.nodesConnection(domain = FakeEstate.DOMAIN).replace("\"10.231.0.0/16\"", "\"10.231.0.0/16\",\"192.168.0.0/16\"")
+        wifi = listOf("192.168.1.23/24")
+        assertEquals(RefreshOutcome.UPDATED, phone.refresh())
+        assertFalse("192.168.0.0/16" in phone.store.current()!!.tunnelJson)
+        assertEquals(RefreshOutcome.UNCHANGED, phone.refresh())
+
+        wifi = emptyList()
+        assertEquals(RefreshOutcome.UPDATED, phone.refresh())
+        assertTrue("192.168.0.0/16" in phone.store.current()!!.tunnelJson)
+
+        // Behind this one is the DNS server: the config in use stays, and is not even interrupted.
+        wifi = listOf("10.231.5.9/24")
+        val starts = estate.core.starts.get()
+        assertEquals(RefreshOutcome.FAILED, phone.refresh())
+        assertEquals(starts, estate.core.starts.get())
+        assertTrue(phone.onNodes)
     }
 
     @Test

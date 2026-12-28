@@ -177,7 +177,9 @@ person's bearer.
   answer to a refresh that is lost ends the sign-in. The endpoint is a name, so a start without a network fails; it is tried
   again every 10 s.
 - **What is taken as a config.** Only a server `public.<node>.nodes.<domain>` or `<domain>`, the domain the app was built for, addresses
-  in `100.99.0.0/16` and routes in `10.231.0.0/16` (`TunnelJson.isOfNodes`). A shared network elsewhere needs an update of the app first.
+  in `100.99.0.0/16` and at most 16 routes, each `/16` or smaller and inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `100.64.0.0/10`
+  (`TunnelJson.isOfNodes`); one other route refuses the whole config. A route that covers the Wi-Fi the phone is in is left out and logged, the others are
+  kept (`besideWifi`); if the DNS server is behind it, the config is not taken there. Elsewhere the next refresh has the route again.
 - **What ends the enrollment.** Only a definite word of every network that has the phone. Of the nodes that is a
   `removedAt`, never a 404: that is also the answer when somebody else signed in on the phone. When the old entry is gone, the
   nodes are asked; while they have the phone it goes through them, and without a word of theirs it stays as it is.

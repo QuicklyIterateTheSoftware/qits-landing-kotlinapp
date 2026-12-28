@@ -52,6 +52,8 @@ class NodesClient(
     private val base: HttpUrl,
     private val domain: String,
     private val log: (String) -> Unit = {},
+    /** The networks of the Wi-Fi the phone is in, as `192.168.1.23/24`. */
+    private val wifi: () -> List<String> = { emptyList() },
 ) {
     private class Answer(val code: Int, val body: JsonObject?) {
         fun text(name: String): String? = body?.get(name)?.let { it as? JsonPrimitive }?.contentOrNull
@@ -105,7 +107,7 @@ class NodesClient(
                 log("nodes: their config leads out of the platform; it is not taken")
                 return null
             }
-            tunnel.takeIf { TunnelJson.peerId(it) == id }?.toString()
+            tunnel.takeIf { TunnelJson.peerId(it) == id }?.let { TunnelJson.besideWifi(it, wifi(), log) }?.toString()
         } catch (e: IllegalArgumentException) {
             null
         }

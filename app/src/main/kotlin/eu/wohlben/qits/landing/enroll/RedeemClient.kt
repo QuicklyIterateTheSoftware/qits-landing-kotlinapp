@@ -148,7 +148,7 @@ class RedeemClient(private val client: OkHttpClient) {
 }
 
 /** An IPv4 network, `10.231.0.0/16`. */
-private class Ipv4Network(private val address: Long, private val bits: Int) {
+private class Ipv4Network(private val address: Long, val bits: Int) {
     operator fun contains(other: Ipv4Network): Boolean =
         other.bits >= bits && (other.address shr (32 - bits)) == (address shr (32 - bits))
 
@@ -220,14 +220,18 @@ object TunnelJson {
         return JsonObject(mapOf("peerId" to answer.getValue("peerId"), "tunnelIp" to answer.getValue("tunnelIp"), "edge" to edge))
     }
 
-    /** The addresses of the devices, and the shared network of the services with room for more (qits-5348, design 3.1). */
+    /** The addresses of the devices (qits-5348, design 3.1). */
     private val DEVICES = Ipv4Network.parse("100.99.0.0/16")!!
-    private val SERVICES = Ipv4Network.parse("10.231.0.0/16")!!
+
+    /** Where a shared network of the platform can be: a new one must not need a new app. */
+    private val PRIVATE = listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10").map { Ipv4Network.parse(it)!! }
+    private const val WIDEST = 16
+    private const val MOST_ROUTES = 16
 
     /**
      * Whether a tunnel through the nodes stays within the platform at [domain]: its server is
-     * `public.<node>.nodes.<domain>` or the domain itself, and it takes over the names of that domain and the
-     * platform's networks only. A config cannot be corrected from outside, so a wrong one must not get in.
+     * `public.<node>.nodes.<domain>` or the domain itself, and it takes over the names of that domain and a
+     * few private networks only. A config cannot be corrected from outside, so a wrong one must not get in.
      */
     fun isOfNodes(tunnel: JsonObject, domain: String): Boolean {
         val edge = tunnel.getValue("edge").jsonObject
@@ -235,11 +239,29 @@ object TunnelJson {
         val own = domain.lowercase()
         val node = text("publicAddress").removeSuffix(".nodes.$own").removePrefix("public.")
         val server = text("publicAddress") == own || (NODE.matches(node) && text("publicAddress") == "public.$node.nodes.$own")
-        val routes = (edge["routedCidrs"] as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.contentOrNull.orEmpty() }
-        return server && text("domain") == own && isWithin(DEVICES, text("tunnelCidr")) && routes.all { isWithin(SERVICES, it) }
+        val routes = routes(edge).map(Ipv4Network::parse)
+        return server && text("domain") == own && Ipv4Network.parse(text("tunnelCidr"))?.let { it in DEVICES } == true &&
+            routes.size <= MOST_ROUTES && routes.all { route -> route != null && route.bits >= WIDEST && PRIVATE.any { route in it } }
     }
 
-    private fun isWithin(network: Ipv4Network, cidr: String) = Ipv4Network.parse(cidr)?.let { it in network } == true
+    /**
+     * [tunnel] without the routes that cover a network of [wifi], where the phone is now (`192.168.1.23/24`), or null
+     * when its DNS server cannot be reached without them. Elsewhere the next refresh brings them back.
+     */
+    fun besideWifi(tunnel: JsonObject, wifi: List<String>, log: (String) -> Unit = {}): JsonObject? {
+        val edge = tunnel.getValue("edge").jsonObject
+        val here = wifi.mapNotNull(Ipv4Network::parse)
+        val (covering, kept) = routes(edge).partition { route -> Ipv4Network.parse(route)?.let { net -> here.any { it in net } } == true }
+        if (covering.isEmpty()) return tunnel
+        log("nodes: not taken, as this Wi-Fi uses the same addresses: ${covering.joinToString()}")
+        val dns = Ipv4Network.parse("${(edge["dnsAddress"] as? JsonPrimitive)?.contentOrNull}/32") ?: return null
+        val tunnelCidr = (edge["tunnelCidr"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        if ((kept + tunnelCidr).none { route -> Ipv4Network.parse(route)?.let { dns in it } == true }) return null
+        return JsonObject(tunnel + ("edge" to JsonObject(edge + ("routedCidrs" to JsonArray(kept.map(::JsonPrimitive))))))
+    }
+
+    private fun routes(edge: JsonObject): List<String> =
+        (edge["routedCidrs"] as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.contentOrNull.orEmpty() }
 
     private val NODE = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*$")
 

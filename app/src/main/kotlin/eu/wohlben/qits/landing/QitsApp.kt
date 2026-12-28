@@ -32,6 +32,7 @@ import eu.wohlben.qits.landing.tunnel.TunnelCore
 import eu.wohlben.qits.landing.tunnel.TunnelHttp
 import eu.wohlben.qits.landing.tunnel.TunnelWays
 import eu.wohlben.qits.landing.tunnel.whenNetworkIsBack
+import eu.wohlben.qits.landing.tunnel.wifiNetworks
 import eu.wohlben.qits.landing.update.ApkDownloader
 import eu.wohlben.qits.landing.update.ApkStore
 import eu.wohlben.qits.landing.update.SelfUpdate
@@ -171,6 +172,7 @@ open class QitsApp : Application() {
                 edge.reset()
                 tunnel.credentialsChanged()
             },
+            wifi = { wifiNetworks(this) },
             onUnenrolled = {
                 signIn.cancel()
                 session.signOut()
@@ -187,7 +189,7 @@ open class QitsApp : Application() {
         }
         val ways = TunnelWays(tunnel, session, edge, calls) { if (session.isSignedIn) panes.loadProjects() }
         val move = NodesMove(
-            nodes = NodesClient(authenticated, NodesClient.base(info.domain), info.domain, log),
+            nodes = NodesClient(authenticated, NodesClient.base(info.domain), info.domain, log) { wifiNetworks(this) },
             store = enrollment,
             trial = HttpsWayTrial(core, baseClient(), tunnel, HttpsWayTrial.urls(info.domain), log = log),
             ways = ways,

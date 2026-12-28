@@ -81,6 +81,7 @@ class Enroller(
     private val onEnrolled: () -> Unit,
     private val onUnenrolled: () -> Unit = {},
     private val log: (String) -> Unit = {},
+    private val wifi: () -> List<String> = { emptyList() },
 ) {
     private val _state = MutableStateFlow<EnrollState>(EnrollState.Loading)
     val state: StateFlow<EnrollState> = _state.asStateFlow()
@@ -126,6 +127,14 @@ class Enroller(
         scope.launch { _state.value = attempt(input, name) }
     }
 
+    private fun withinThePlatform(joined: RedeemResult.Enrolled): RedeemResult {
+        val tunnel = Json.parseToJsonElement(joined.tunnelJson).jsonObject
+        if (!TunnelJson.isOfNodes(tunnel, domain)) return RedeemResult.Failed("the connection leads out of $domain")
+        val beside = TunnelJson.besideWifi(tunnel, wifi(), log)
+            ?: return RedeemResult.Failed("this Wi-Fi uses the same addresses as $domain; try again without it")
+        return joined.copy(tunnelJson = beside.toString())
+    }
+
     internal suspend fun attempt(input: String, name: String): EnrollState {
         val link = when (val parsed = ConnectLink.parse(input, domain)) {
             is LinkInput.Link -> parsed
@@ -142,9 +151,7 @@ class Enroller(
                 store.joining(link.token) ?: keys.generate().also { store.saveJoining(link.token, it) }
             }
             val result = redeem.redeem(link, pair.publicKey, peerName).let {
-                val foreign = it is RedeemResult.Enrolled && it.nodes &&
-                    !TunnelJson.isOfNodes(Json.parseToJsonElement(it.tunnelJson).jsonObject, domain)
-                if (foreign) RedeemResult.Failed("the connection leads out of $domain") else it
+                if (it is RedeemResult.Enrolled && it.nodes) withinThePlatform(it) else it
             }
             when (result) {
                 // Not on TokenRefused: the public host says that too while its page is closed, and the
