@@ -63,6 +63,8 @@ an invited person was sent.
   the person ends the connection.
 - **The client.** The join says `client: "qits-app"`, so the peer is managed `CLIENT`: the app refreshes
   its own config (`TunnelRefresher`), nobody maintains it by hand.
+- **Another id ends the session.** When the phone joins with an id that is not the stored one, as after an unreadable file, the old
+  session is signed out before the new enrollment is stored: the tokens carry the phone's id.
 - **The key.** The private key never leaves the phone and is never logged, nor is the token.
   `EnrollmentStore` seals it with AES-256-GCM under a key in the Android Keystore (alias
   `qits-enrollment-wrap`, non-exportable, no user authentication) and writes one JSON file,
@@ -174,7 +176,8 @@ person's bearer.
 - **On the nodes** the refresh asks `getDevice` and `getDeviceConnection` instead of network-access. A changed
   connection is taken once it has worked. That trial leads to the same server with the same key, and the server answers only
   the tunnel that called last. So the tunnel in use is down meanwhile, and token calls wait until one is up again: an
-  answer to a refresh that is lost ends the sign-in. The endpoint is a name, so a start without a network fails; it is tried
+  answer to a refresh that is lost ends the sign-in. A changed connection that did not work, while the current one does, is left alone for a day;
+  another one is tried at once. The endpoint is a name, so a start without a network fails; it is tried
   again every 10 s.
 - **What is taken as a config.** Only a server `public.<node>.nodes.<domain>` or `<domain>`, the domain the app was built for, addresses
   in `100.99.0.0/16` and at most 16 routes, each `/16` or smaller and inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `100.64.0.0/10`

@@ -80,6 +80,8 @@ class Enroller(
     private val scope: CoroutineScope,
     private val onEnrolled: () -> Unit,
     private val onUnenrolled: () -> Unit = {},
+    /** The phone gets another id: a sign-in with the old one must end. */
+    private val onOtherPeer: () -> Unit = {},
     private val log: (String) -> Unit = {},
     private val wifi: () -> List<String> = { emptyList() },
 ) {
@@ -163,6 +165,8 @@ class Enroller(
             when (result) {
                 is RedeemResult.Enrolled -> {
                     withContext(Dispatchers.IO) {
+                        // First, so that no crash leaves the old session beside the new id.
+                        if (store.peerId() != result.peerId) onOtherPeer()
                         store.save(
                             Enrollment(
                                 result.peerId, peerName, result.tunnelJson, pair.privateKey,

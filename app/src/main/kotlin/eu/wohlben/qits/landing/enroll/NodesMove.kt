@@ -1,6 +1,7 @@
 package eu.wohlben.qits.landing.enroll
 
 import eu.wohlben.qits.landing.tunnel.TunnelCredentials
+import eu.wohlben.qits.landing.tunnel.TunnelThreads
 import eu.wohlben.qits.landing.tunnel.WayTrial
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +81,7 @@ class NodesMove(
      */
     suspend fun consider(peerId: String, publicKey: String?): Boolean {
         val before = way()
-        if (publicKey == null || before?.removed == true || !due(before)) return false
+        if (publicKey == null || before?.removed == true || !due(before?.notBefore ?: 0)) return false
         if (!nodes.entranceIsOpen()) return false
         val name = withContext(Dispatchers.IO) { store.load() }?.name ?: return false
         // Written before it is asked: when the answer gets lost, the phone may be registered all the same.
@@ -116,12 +117,17 @@ class NodesMove(
             }
         }
         val tunnel = nodes.tunnel(peerId) ?: return NodesRefresh.FAILED
-        if (way()?.tunnelJson?.let { store.sameJson(it, tunnel) } == true) return NodesRefresh.UNCHANGED
+        val way = way()
+        if (way?.tunnelJson?.let { store.sameJson(it, tunnel) } == true) return NodesRefresh.UNCHANGED
+        if (way?.refused?.let { store.sameJson(it, tunnel) } == true && !due(way.refusedUntil)) return NodesRefresh.UNCHANGED
         // The trial leads to the same server with the same key, which cuts the tunnel in use.
         if (!ways.quiet()) return NodesRefresh.FAILED
-        val taken = ways.tryInstead({ works(tunnel) }) { store.changeNodesWay(peerId) { it.copy(tunnelJson = tunnel) } }
-        if (!taken) log("nodes: the changed config does not work; keeping the current one")
-        return if (taken) NodesRefresh.UPDATED else NodesRefresh.FAILED
+        val taken = ways.tryInstead({ works(tunnel) }) { store.changeNodesWay(peerId) { it.copy(tunnelJson = tunnel, refused = null, refusedUntil = 0) } }
+        if (taken) return NodesRefresh.UPDATED
+        log("nodes: the changed config does not work; keeping the current one")
+        // Each trial takes the tunnel away. When the current one is silent too, the config was not at fault.
+        if (trial.inUseAnswers()) change(peerId) { it.copy(refused = tunnel, refusedUntil = tomorrow()) }
+        return NodesRefresh.FAILED
     }
 
     /**
@@ -223,8 +229,8 @@ class NodesMove(
         trialAt = 0
     }
 
-    private suspend fun works(tunnelJson: String): Boolean {
-        val key = withContext(Dispatchers.IO) { store.load() }?.privateKey ?: return false
+    internal suspend fun works(tunnelJson: String): Boolean {
+        val key = withContext(TunnelThreads) { store.load() }?.privateKey ?: return false
         return trial.works(TunnelCredentials(tunnelJson, key))
     }
 
@@ -236,8 +242,8 @@ class NodesMove(
     private fun tomorrow() = clock() + PAUSE.inWholeMilliseconds
 
     /** A time further off than a pause was written by a clock that has been set back since. */
-    private fun due(way: NodesWay?): Boolean {
-        val wait = (way?.notBefore ?: 0) - clock()
+    private fun due(time: Long): Boolean {
+        val wait = time - clock()
         return wait <= 0 || wait > PAUSE.inWholeMilliseconds
     }
 

@@ -56,7 +56,11 @@ class EnrollerTest {
         store = store,
         scope = scope,
         onEnrolled = controller::credentialsChanged,
+        onOtherPeer = { signedOutBeside += store.peerId() },
     )
+
+    /** The enrollment that was stored when the session was ended. */
+    private val signedOutBeside = mutableListOf<String?>()
 
     private fun <T> await(block: suspend () -> T): T = runBlocking { withTimeout(5.seconds) { block() } }
 
@@ -91,6 +95,29 @@ class EnrollerTest {
             awaitSettled()
             assertEquals(server.second, store.isEnrolled, server.first)
         }
+    }
+
+    @Test
+    fun `another id ends the session before it is stored, and the same one keeps it`() {
+        store.save(Enrollment(Fixtures.PEER_ID, "pixel-8", Fixtures.tunnel(), Fixtures.PRIVATE_KEY))
+        idp.answer(201, Fixtures.connected())
+        enroller.enroll(idp.link(), "pixel-8")
+        awaitSettled()
+        assertEquals(emptyList<String?>(), signedOutBeside)
+
+        val other = "00000000-0000-4000-8000-000000000009"
+        idp.answer(201, Fixtures.connected().replace(Fixtures.PEER_ID, other))
+        enroller.enroll(idp.link(), "pixel-8")
+        awaitSettled()
+        assertEquals(listOf<String?>(Fixtures.PEER_ID), signedOutBeside)
+        assertEquals(other, store.peerId())
+
+        // Unreadable: whose the session is cannot be told any more.
+        File(dir, "enrollment.json").writeText("")
+        idp.answer(201, Fixtures.connected())
+        enroller.enroll(idp.link(), "pixel-8")
+        awaitSettled()
+        assertEquals(listOf(Fixtures.PEER_ID, null), signedOutBeside)
     }
 
     @Test

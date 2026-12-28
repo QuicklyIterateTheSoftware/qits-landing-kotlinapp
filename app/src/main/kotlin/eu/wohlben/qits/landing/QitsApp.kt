@@ -172,6 +172,10 @@ open class QitsApp : Application() {
                 edge.reset()
                 tunnel.credentialsChanged()
             },
+            onOtherPeer = {
+                signIn.cancel()
+                session.signOut()
+            },
             wifi = { wifiNetworks(this) },
             onUnenrolled = {
                 signIn.cancel()

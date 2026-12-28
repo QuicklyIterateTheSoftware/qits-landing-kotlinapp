@@ -40,6 +40,9 @@ data class NodesWay(
     val notBefore: Long = 0,
     /** The way in use has not answered since then; null while it does. */
     val silentSince: Long? = null,
+    /** A changed tunnel of the nodes that did not work, and until when it is left alone. */
+    val refused: String? = null,
+    val refusedUntil: Long = 0,
 )
 
 /**

@@ -407,7 +407,21 @@ class NodesMoveTest {
         assertEquals(RefreshOutcome.FAILED, phone.refresh())
         assertFalse("public.other" in phone.store.current()!!.tunnelJson)
 
+        // Not again at each round, also after a start of the app; the tunnel in use stays up.
+        phone = started()
+        val starts = estate.core.starts.get()
+        now += 23.hours.inWholeMilliseconds
+        repeat(3) { assertEquals(RefreshOutcome.UNCHANGED, phone.refresh()) }
+        assertEquals(starts, estate.core.starts.get())
+        // Another one is tried at once.
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("third", FakeEstate.DOMAIN)
+        assertEquals(RefreshOutcome.UPDATED, phone.refresh())
+        assertTrue("public.third" in phone.store.current()!!.tunnelJson)
+
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("other", FakeEstate.DOMAIN)
+        assertEquals(RefreshOutcome.FAILED, phone.refresh())
         estate.core.portOf = portOf
+        now += 24.hours.inWholeMilliseconds
         assertEquals(RefreshOutcome.UPDATED, phone.refresh())
         assertTrue("public.other" in phone.store.current()!!.tunnelJson)
         dead.close()
@@ -469,6 +483,7 @@ class NodesMoveTest {
         val besides = CopyOnWriteArrayList<Int>()
         val early = CopyOnWriteArrayList<Int>()
         for (works in listOf(false, true)) {
+            now += 24.hours.inWholeMilliseconds
             var renewal: Thread? = null
             val before = estate.count("POST /idp/token")
             estate.core.portOf = { json ->
@@ -514,6 +529,43 @@ class NodesMoveTest {
             assertTrue(answered.get(), "the tunnel was still there for the answer")
             assertFalse(tunnel.isRunning)
         }
+    }
+
+    @Test
+    fun `a trial that fails with the current config silent too is no fault of the new one`() {
+        moved()
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("other", FakeEstate.DOMAIN)
+        val portOf = estate.core.portOf
+        estate.core.portOf = { portOf(it).also { silence(estate.nodesWay) } }
+        assertEquals(RefreshOutcome.FAILED, phone.refresh())
+
+        estate.core.portOf = portOf
+        estate.nodesWay.silent = false
+        assertEquals(RefreshOutcome.UPDATED, phone.refresh())
+    }
+
+    @Test
+    fun `the trial runs while more token calls wait than there are threads for them`() {
+        moved()
+        val waiting = java.util.concurrent.atomic.AtomicInteger()
+        val tried = java.util.concurrent.CompletableFuture<Boolean>()
+        kotlin.concurrent.thread(isDaemon = true) {
+            runBlocking {
+                tried.complete(phone.ways.tryInstead({
+                    repeat(200) {
+                        scope.launch {
+                            waiting.incrementAndGet()
+                            phone.session.accessToken()
+                        }
+                    }
+                    await { waiting.get() >= 64 }
+                    phone.move.works(phone.store.current()!!.tunnelJson)
+                }) {})
+            }
+        }
+
+        assertTrue(tried.get(10, java.util.concurrent.TimeUnit.SECONDS))
+        await { waiting.get() == 200 }
     }
 
     @Test

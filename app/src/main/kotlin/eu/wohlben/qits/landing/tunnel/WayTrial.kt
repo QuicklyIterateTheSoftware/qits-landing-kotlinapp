@@ -1,6 +1,5 @@
 package eu.wohlben.qits.landing.tunnel
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -54,7 +53,7 @@ class HttpsWayTrial(
         var started: RunningTunnel? = null
         val connections = ConnectionPool()
         try {
-            withContext(NonCancellable + Dispatchers.IO) {
+            withContext(NonCancellable + TunnelThreads) {
                 try {
                     started = core.start(credentials.tunnelJson, credentials.privateKey)
                 } catch (e: Exception) {
@@ -68,7 +67,7 @@ class HttpsWayTrial(
                 true
             } ?: false
         } finally {
-            withContext(NonCancellable + Dispatchers.IO) {
+            withContext(NonCancellable + TunnelThreads) {
                 try {
                     started?.stop()
                 } catch (e: Exception) {
