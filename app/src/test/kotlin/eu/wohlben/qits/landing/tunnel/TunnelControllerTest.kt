@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -185,6 +186,24 @@ class TunnelControllerTest {
         controller.restart()
         assertEquals(State.Stopped, controller.state.value)
         assertEquals(core.starts.get(), core.stops.get())
+    }
+
+    @Test
+    fun `an answer that never comes holds the tunnel for seconds, and not at all over a silent edge`() = runTest {
+        for (handshake in listOf(1L, 0L)) {
+            core.handshakeUnix = { handshake }
+            val controller = TunnelController(core, { TunnelCredentials("{}", "k") }, backgroundScope, beforeStop = { awaitCancellation() })
+            controller.onStart(Process()); runCurrent()
+            val tunnel = core.tunnels.last()
+
+            controller.onStop(Process()); runCurrent()
+            assertEquals(handshake != 0L, tunnel.isRunning)
+            advanceTimeBy(2.seconds); runCurrent()
+            assertEquals(handshake != 0L, tunnel.isRunning)
+            advanceTimeBy(1.seconds); runCurrent()
+            assertFalse(tunnel.isRunning)
+            assertEquals(State.Stopped, controller.state.value)
+        }
     }
 
     @Test

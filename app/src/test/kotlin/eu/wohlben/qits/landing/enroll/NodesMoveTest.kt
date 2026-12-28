@@ -58,7 +58,7 @@ class NodesMoveTest {
     /** The phone's parts over its files: a new one is the app started anew. */
     private inner class Phone {
         val store = EnrollmentStore(File(dir, "enrollment.json"), wrapper, SafeFiles { if (diskFull) throw IOException("No space left on device") }) { logged += it }
-        val tunnel: TunnelController = TunnelController(estate.core, store, scope, beforeStop = { session.awaitIdle() })
+        val tunnel: TunnelController = TunnelController(estate.core, store, scope, beforeStop = { session.awaitAnswer() })
         val edge = EdgeWatch(tunnel)
         private val calls = CallsUnderWay()
         val http = TunnelHttp.client(tunnel, estate.trusting()).newBuilder().addInterceptor(edge).eventListener(calls).build()
@@ -583,20 +583,21 @@ class NodesMoveTest {
 
     @Test
     fun `the tunnel goes down in the background only after the answer to a token call`() {
-        val running = CopyOnWriteArrayList<Boolean>()
         val asked = java.util.concurrent.CountDownLatch(1)
-        val call = kotlin.concurrent.thread {
-            phone.session.whileIdle {
-                asked.countDown()
-                Thread.sleep(300)
-                running += estate.core.tunnels.last().isRunning
-            }
+        val answer = java.util.concurrent.CountDownLatch(1)
+        estate.beforeAnswer = {
+            asked.countDown()
+            answer.await()
         }
+        val token = java.util.concurrent.CompletableFuture.supplyAsync { phone.session.accessToken() }
         asked.await()
         phone.tunnel.onStop(nobody)
-        call.join()
+        Thread.sleep(300)
+        assertTrue(estate.core.tunnels.last().isRunning)
+        answer.countDown()
 
-        assertEquals(listOf(true), running)
+        assertEquals("access-1", token.get())
+        assertEquals("refresh-2", SessionStore(File(dir, "session.json"), wrapper).load())
         await { !estate.core.tunnels.last().isRunning }
     }
 

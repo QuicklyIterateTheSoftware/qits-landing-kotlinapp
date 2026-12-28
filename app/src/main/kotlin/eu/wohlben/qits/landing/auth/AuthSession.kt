@@ -3,6 +3,7 @@ package eu.wohlben.qits.landing.auth
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -41,6 +42,9 @@ class AuthSession(
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
+    /** A token call waits for the idp's answer, or its refresh token is not saved yet. */
+    private val asking = MutableStateFlow(false)
+
     private var access: String? = null
     private var accessExpiresAt = 0L
     private var refreshToken: String? = null
@@ -58,12 +62,22 @@ class AuthSession(
     /** Exchanges a sign-in's code; on success the person is signed in. */
     @Synchronized
     fun complete(code: String, verifier: String): TokenResult {
-        val result = tokens.exchange(code, verifier)
-        if (result is TokenResult.Issued) {
-            accept(result.tokens)
-            log("session: signed in")
+        return ask({ exchange(code, verifier) }) { result ->
+            if (result is TokenResult.Issued) {
+                accept(result.tokens)
+                log("session: signed in")
+            }
+            result
         }
-        return result
+    }
+
+    private fun <T> ask(call: TokenClient.() -> TokenResult, then: (TokenResult) -> T): T {
+        asking.value = true
+        try {
+            return then(tokens.call())
+        } finally {
+            asking.value = false
+        }
     }
 
     /**
@@ -103,6 +117,14 @@ class AuthSession(
     }
 
     /**
+     * Returns once the token call that is in flight has its answer. Unlike [awaitIdle] it can be given up, and calls
+     * that only wait for their turn do not count.
+     */
+    suspend fun awaitAnswer() {
+        asking.first { !it }
+    }
+
+    /**
      * Runs [block] while no token call is in flight, and lets none begin before it is done. The switch to
      * another tunnel needs it: a refresh whose answer is lost with the old tunnel leaves the phone with a
      * spent token, and the idp ends the sign-in when that is used again.
@@ -122,7 +144,11 @@ class AuthSession(
 
     private fun renewLocked(): String? {
         val refresh = refreshToken ?: return null
-        return when (val result = tokens.refresh(refresh)) {
+        return ask({ refresh(refresh) }) { result -> renewed(result) }
+    }
+
+    private fun renewed(result: TokenResult): String? {
+        return when (result) {
             is TokenResult.Issued -> {
                 accept(result.tokens)
                 access

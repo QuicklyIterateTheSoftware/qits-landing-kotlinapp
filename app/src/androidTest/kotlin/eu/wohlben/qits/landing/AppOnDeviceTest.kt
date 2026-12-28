@@ -67,7 +67,11 @@ class AppOnDeviceTest {
     private val closing = mutableListOf<() -> Unit>()
 
     @After
-    fun tearDown() = closing.asReversed().forEach { it() }
+    fun tearDown() {
+        // All of them, or what one leaves behind fails the tests after it.
+        val failed = closing.asReversed().mapNotNull { runCatching(it).exceptionOrNull() }
+        failed.firstOrNull()?.let { throw it }
+    }
 
     /** The app over [estate]: its client, its proxy. Only the tunnel core and the names are not the real ones. */
     open class EstateApp : QitsApp() {
@@ -96,8 +100,11 @@ class AppOnDeviceTest {
                 process.lifecycle.removeObserver(app.tunnel)
                 app.tunnel.onStop(process)
             }
-            await("the tunnel stops") { app.tunnel.state.value == TunnelController.State.Stopped }
-            app.scope.cancel()
+            try {
+                await("the tunnel stops") { app.tunnel.state.value == TunnelController.State.Stopped }
+            } finally {
+                app.scope.cancel()
+            }
         }
         compose.setContent { QitsTheme { QitsUi(app) } }
         return app

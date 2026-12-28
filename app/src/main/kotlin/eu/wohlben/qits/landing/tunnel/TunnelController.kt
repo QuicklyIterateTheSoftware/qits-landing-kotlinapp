@@ -30,8 +30,8 @@ class TunnelController(
     private val credentials: TunnelCredentialsSource,
     private val scope: CoroutineScope,
     private val log: (String) -> Unit = {},
-    /** Waited for before the tunnel goes down in the background, off the main thread and in bounds. */
-    private val beforeStop: () -> Unit = {},
+    /** What an answer is still awaited for when the app leaves the front: the tunnel stays for it, up to [ANSWER_WAIT]. */
+    private val beforeStop: suspend () -> Unit = {},
 ) : DefaultLifecycleObserver {
 
     sealed interface State {
@@ -132,7 +132,8 @@ class TunnelController(
 
     private fun reconcile(restart: Boolean) {
         scope.launch {
-            if (!wanted) beforeStop()
+            // Without a handshake nothing has left the phone, so no answer can come either.
+            if (!wanted && lastHandshakeUnix != 0L) withTimeoutOrNull(ANSWER_WAIT) { beforeStop() }
             lock.withLock {
                 if (restart) stopLocked()
                 if (wanted) startLocked() else stopLocked()
@@ -180,5 +181,8 @@ class TunnelController(
     companion object {
         /** How long a call waits for the tunnel before it fails. */
         val CALL_WAIT: Duration = 10.seconds
+
+        /** How long the tunnel outlives the app's time in front at most: an edge gone silent answers never. */
+        val ANSWER_WAIT: Duration = 3.seconds
     }
 }

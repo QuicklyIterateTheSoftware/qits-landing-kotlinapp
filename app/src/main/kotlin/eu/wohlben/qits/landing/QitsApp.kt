@@ -151,7 +151,7 @@ open class QitsApp : Application() {
         enrollment = EnrollmentStore(File(privateFiles, "enrollment.json"), AndroidKeystoreWrapper(), log = log)
         val core = tunnelCore(log)
         // The answer to a token refresh is awaited before the tunnel goes: losing it ends the sign-in.
-        tunnel = TunnelController(core, enrollment, scope, log, beforeStop = { session.awaitIdle() })
+        tunnel = TunnelController(core, enrollment, scope, log, beforeStop = { session.awaitAnswer() })
         edge = EdgeWatch(tunnel)
         val calls = CallsUnderWay()
         http = TunnelHttp.client(tunnel, baseClient()).newBuilder().addInterceptor(edge).eventListener(calls).build()

@@ -230,6 +230,9 @@ one that names no project gives way to the first project.
 UI (`QitsUi`), and leaves the app with the Home key. It replaced the checks a person had to do by hand
 (qits-4206).
 
+When the app is left while the idp still owes the answer to a token call, the tunnel stays for it, up to 3 s and only if this tunnel
+had a handshake: the answer to a refresh that is lost ends the sign-in.
+
 | Check | What the test proves | What it does not |
 |---|---|---|
 | Background | The real tunnel core sends no packet for 16 s after the app is left, and its proxy port is closed; unstopped it would repeat its handshake every 5 s. No call is made either. | Three whole minutes: nothing is left running that could start later, which `TunnelRefresherTest` holds for the 15-minute refresh. An edge that answers: this one is a silent UDP port. |

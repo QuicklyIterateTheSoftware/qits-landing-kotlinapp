@@ -77,6 +77,10 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
     /** The way through the nodes, beside [proxy]: the tunnels of its addresses lead there. */
     val nodesWay: ConnectProxy by lazy { ConnectProxy(server.port) }
 
+    /** Runs before a call is answered: a test that holds it back holds the answer back. */
+    @Volatile
+    var beforeAnswer: (Call) -> Unit = {}
+
     private val comments = CopyOnWriteArrayList(
         listOf(
             comment("c-1", "dev", null, "It answers 500 when the range holds no invoice."),
@@ -156,6 +160,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
             body = request.body?.utf8().orEmpty(),
         )
         calls += call
+        beforeAnswer(call)
         val (code, answered) = overrides["${call.method} ${call.path}"] ?: answer(call)
         val body = if (technicalIds) answered else answered.replace(TECHNICAL_ID, "")
         return MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build()
