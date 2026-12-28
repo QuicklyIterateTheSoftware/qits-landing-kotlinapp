@@ -22,12 +22,13 @@
         ]
       },
       "description": "move to the nodes: createDevice",
-      "key": "55f91ff0",
+      "key": "5c9c8598",
       "pending": false,
       "providerStates": [
         {
           "name": "a device of a person, asked by the person",
           "params": {
+            "authorization": "Bearer contract-person",
             "device": "00000000-0000-4000-8000-000000000001"
           }
         }
@@ -50,9 +51,19 @@
               "expression": "${device}",
               "type": "ProviderState"
             }
+          },
+          "header": {
+            "Authorization": {
+              "dataType": "STRING",
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
           }
         },
         "headers": {
+          "Authorization": [
+            "Bearer contract-person"
+          ],
           "Content-Type": [
             "application/json"
           ]
@@ -152,23 +163,36 @@
         ]
       },
       "description": "whether the nodes have this phone: getDevice",
-      "key": "eb2cabdd",
+      "key": "f1d01185",
       "pending": false,
       "providerStates": [
         {
           "name": "a device of a person, asked by the person",
           "params": {
+            "authorization": "Bearer contract-person",
             "device": "00000000-0000-4000-8000-000000000001"
           }
         }
       ],
       "request": {
         "generators": {
+          "header": {
+            "Authorization": {
+              "dataType": "STRING",
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
           "path": {
             "dataType": "STRING",
             "expression": "/nodes/api/devices/${device}",
             "type": "ProviderState"
           }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-person"
+          ]
         },
         "method": "GET",
         "path": "/nodes/api/devices/00000000-0000-4000-8000-000000000001"
@@ -243,23 +267,36 @@
         ]
       },
       "description": "whether the nodes removed this phone: getDevice",
-      "key": "85b66da8",
+      "key": "8c59d350",
       "pending": false,
       "providerStates": [
         {
           "name": "a device that was removed, asked by the person",
           "params": {
+            "authorization": "Bearer contract-person",
             "device": "00000000-0000-4000-8000-000000000001"
           }
         }
       ],
       "request": {
         "generators": {
+          "header": {
+            "Authorization": {
+              "dataType": "STRING",
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
           "path": {
             "dataType": "STRING",
             "expression": "/nodes/api/devices/${device}",
             "type": "ProviderState"
           }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-person"
+          ]
         },
         "method": "GET",
         "path": "/nodes/api/devices/00000000-0000-4000-8000-000000000001"
@@ -342,23 +379,36 @@
         ]
       },
       "description": "move to the nodes: getDeviceConnection",
-      "key": "79f182a9",
+      "key": "8094e851",
       "pending": false,
       "providerStates": [
         {
           "name": "an entrance for devices, asked by the person",
           "params": {
+            "authorization": "Bearer contract-person",
             "device": "00000000-0000-4000-8000-000000000001"
           }
         }
       ],
       "request": {
         "generators": {
+          "header": {
+            "Authorization": {
+              "dataType": "STRING",
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
           "path": {
             "dataType": "STRING",
             "expression": "/nodes/api/devices/${device}/connection",
             "type": "ProviderState"
           }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-person"
+          ]
         },
         "method": "GET",
         "path": "/nodes/api/devices/00000000-0000-4000-8000-000000000001/connection"
@@ -516,17 +566,32 @@
         ]
       },
       "description": "move to the nodes: getDeviceEntrance",
-      "key": "3ab90c71",
+      "key": "415c7219",
       "pending": false,
       "providerStates": [
         {
           "name": "an entrance for devices, asked by the person",
           "params": {
+            "authorization": "Bearer contract-person",
             "device": "00000000-0000-4000-8000-000000000001"
           }
         }
       ],
       "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "dataType": "STRING",
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-person"
+          ]
+        },
         "method": "GET",
         "path": "/nodes/api/device-entrance"
       },
