@@ -102,6 +102,14 @@ class AuthSession(
     fun awaitIdle() {
     }
 
+    /**
+     * Runs [block] while no token call is in flight, and lets none begin before it is done. The switch to
+     * another tunnel needs it: a refresh whose answer is lost with the old tunnel leaves the phone with a
+     * spent token, and the idp ends the sign-in when that is used again.
+     */
+    @Synchronized
+    fun whileIdle(block: () -> Unit) = block()
+
     /** Drops both tokens: sign out, or the idp ended the session ([expired]). */
     @Synchronized
     fun signOut(expired: Boolean = false) {

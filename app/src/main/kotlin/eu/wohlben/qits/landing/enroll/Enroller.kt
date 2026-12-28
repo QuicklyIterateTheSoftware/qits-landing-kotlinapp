@@ -154,6 +154,7 @@ class Enroller(
                             Enrollment(
                                 result.peerId, peerName, result.tunnelJson, pair.privateKey,
                                 invitation = link.token.takeIf { result.register },
+                                nodesOnly = result.nodes,
                             ),
                         )
                         store.clearJoining()

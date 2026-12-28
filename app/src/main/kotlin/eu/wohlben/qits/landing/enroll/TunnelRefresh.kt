@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl
@@ -24,8 +25,8 @@ import kotlin.time.Duration.Companion.minutes
 
 /** What [PeerTunnelClient.peer] got back. */
 sealed interface PeerResult {
-    /** 200 with `status: ACTIVE`. */
-    data object Active : PeerResult
+    /** 200 with `status: ACTIVE`. [publicKey]: the phone's, as its tunnel has proven it. */
+    data class Active(val publicKey: String?) : PeerResult
 
     /**
      * The peer is revoked (200 with another `status`) or network-access has no such peer (its own
@@ -105,8 +106,9 @@ class PeerTunnelClient(private val client: OkHttpClient, private val base: HttpU
     }
 
     private fun status(text: String): PeerResult = try {
-        when (val status = json.parseToJsonElement(text).jsonObject["status"]?.jsonPrimitive?.content) {
-            "ACTIVE" -> PeerResult.Active
+        val peer = json.parseToJsonElement(text).jsonObject
+        when (val status = peer["status"]?.jsonPrimitive?.content) {
+            "ACTIVE" -> PeerResult.Active(peer["publicKey"]?.jsonPrimitive?.contentOrNull)
             null -> PeerResult.Failed("getPeer's answer has no status")
             else -> PeerResult.Gone("the peer is $status")
         }
@@ -171,6 +173,9 @@ enum class RefreshOutcome {
  * `credentialsChanged`) restarts the tunnel on it; a revoked or unknown peer calls [onRevoked],
  * which drops the enrollment and the session. Anything else keeps the current config.
  * [signedIn] false calls nothing: both reads need the person's bearer.
+ *
+ * With [move] the phone goes over to the network of the nodes when it can (qits-5348). From then on the nodes
+ * are asked instead, and what network-access says of the phone ends nothing by itself.
  */
 class TunnelRefresher(
     private val client: PeerTunnelClient,
@@ -179,17 +184,45 @@ class TunnelRefresher(
     private val onChanged: () -> Unit,
     private val onRevoked: () -> Unit,
     private val log: (String) -> Unit = {},
+    private val move: NodesMove? = null,
 ) {
-    suspend fun refresh(): RefreshOutcome {
+    suspend fun refresh(): RefreshOutcome = if (move == null) round() else move.alone { round() }
+
+    private suspend fun round(): RefreshOutcome {
         if (!signedIn()) return RefreshOutcome.SKIPPED
         val peerId = withContext(Dispatchers.IO) { store.peerId() } ?: return RefreshOutcome.SKIPPED
-        when (val peer = client.peer(peerId)) {
-            PeerResult.Active -> Unit
-            is PeerResult.Gone -> return revoked(peerId, peer.why)
+        if (move != null && move.onNodes()) return throughNodes(peerId, move)
+        val peer = when (val peer = client.peer(peerId)) {
+            is PeerResult.Active -> peer
+            is PeerResult.Gone -> return gone(peerId, peer.why)
             PeerResult.Unauthorized -> return failed("getPeer refused the bearer")
             is PeerResult.Failed -> return failed(peer.reason)
         }
-        return when (val result = client.tunnel(peerId)) {
+        val refreshed = refreshTunnel(peerId)
+        val current = refreshed == RefreshOutcome.UPDATED || refreshed == RefreshOutcome.UNCHANGED
+        return if (current && move != null && move.consider(peerId, peer.publicKey)) RefreshOutcome.UPDATED else refreshed
+    }
+
+    private suspend fun throughNodes(peerId: String, move: NodesMove): RefreshOutcome = when (move.refresh(peerId)) {
+        NodesRefresh.UNCHANGED -> RefreshOutcome.UNCHANGED
+        NodesRefresh.UPDATED -> RefreshOutcome.UPDATED
+        NodesRefresh.FAILED -> RefreshOutcome.FAILED
+        // Removed there. The old network may still have the phone: only when it has not either, the phone is out.
+        NodesRefresh.REMOVED ->
+            if (withContext(Dispatchers.IO) { store.oldTunnel() } == null || client.peer(peerId) is PeerResult.Gone) {
+                revoked(peerId, "the nodes removed it")
+            } else {
+                move.backForGood(peerId)
+                RefreshOutcome.UPDATED
+            }
+    }
+
+    /** network-access has the phone no more. Whoever moved to the nodes is expected to go from there. */
+    private suspend fun gone(peerId: String, why: String): RefreshOutcome =
+        if (move == null || move.hasEnded(peerId)) revoked(peerId, why) else failed("$why, but the nodes do not say so")
+
+    private suspend fun refreshTunnel(peerId: String): RefreshOutcome =
+        when (val result = client.tunnel(peerId)) {
             is PeerTunnelResult.Tunnel -> {
                 val changed = withContext(Dispatchers.IO) { store.updateTunnel(result.tunnelJson) }
                 if (!changed) {
@@ -200,11 +233,10 @@ class TunnelRefresher(
                     RefreshOutcome.UPDATED
                 }
             }
-            PeerTunnelResult.Gone -> revoked(peerId, "network-access has no peer $peerId")
+            PeerTunnelResult.Gone -> gone(peerId, "network-access has no peer $peerId")
             PeerTunnelResult.Unauthorized -> failed("getPeerTunnel refused the bearer")
             is PeerTunnelResult.Failed -> failed(result.reason)
         }
-    }
 
     /**
      * Refreshes on every change of [active] to true (the app came to the front with a session: the

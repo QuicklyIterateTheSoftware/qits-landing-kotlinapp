@@ -65,6 +65,18 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
     /** What network-access says of the phone's peer. */
     @Volatile
     var peerStatus = "ACTIVE"
+
+    /** Whether the nodes let devices in; null: a service from before the devices. */
+    @Volatile
+    var entrance: Boolean? = null
+
+    /** The phone at the nodes: not there (null), or there and whether it was removed. */
+    @Volatile
+    var deviceRemoved: Boolean? = null
+
+    /** The way through the nodes, beside [proxy]: the tunnels of its addresses lead there. */
+    val nodesWay: ConnectProxy by lazy { ConnectProxy(server.port) }
+
     private val comments = CopyOnWriteArrayList(
         listOf(
             comment("c-1", "dev", null, "It answers 500 when the range holds no invoice."),
@@ -72,7 +84,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         ),
     )
 
-    private val certificate = HeldCertificate.Builder().addSubjectAlternativeName("*.qits.$DOMAIN").build()
+    private val certificate = HeldCertificate.Builder().addSubjectAlternativeName("*.qits.$DOMAIN").addSubjectAlternativeName("nodes.$DOMAIN").build()
     private val server = MockWebServer().apply {
         useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory())
         protocols = listOf(Protocol.HTTP_1_1)
@@ -82,9 +94,11 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         start()
     }
 
-    private val proxy = ConnectProxy(server.port)
+    val proxy = ConnectProxy(server.port)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val core = FakeTunnelCore(proxy.port)
+    val core = FakeTunnelCore(proxy.port).apply {
+        portOf = { if ("\"100.99." in it) nodesWay.port else port }
+    }
     val tunnel = TunnelController(core, { TunnelCredentials("{}", "k") }, scope)
 
     private val trust = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
@@ -128,6 +142,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
     override fun close() {
         scope.cancel()
         proxy.close()
+        nodesWay.close()
         server.close()
     }
 
@@ -150,6 +165,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         if (call.host == "idp.qits.$DOMAIN") {
             return 200 to """{"access_token":"access-1","token_type":"Bearer","expires_in":900,"refresh_token":"refresh-2"}"""
         }
+        if (call.host == "nodes.$DOMAIN" && entrance == null) return 404 to "404 page not found"
         if (call.bearer != "Bearer access-1") return 401 to """{"message":"Not Authorized"}"""
         // A door of a request is told the project the names are of.
         if (call.path.startsWith(DOORS) && call.query != "project=demo") return 404 to """{"message":"no project: ${call.query}"}"""
@@ -159,6 +175,14 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
             "registry GET $APK_LATEST" -> 200 to """{"name":"qits-landing-kotlinapp","version":"1.0","versionCode":1,
                 "sha256":"${"0".repeat(64)}","sizeBytes":1,"url":"https://registry.qits.$DOMAIN/artifacts/apk/qits-landing-kotlinapp/latest"}"""
             "network-access GET $PEER/tunnel" -> 200 to Fixtures.tunnel()
+            "nodes GET /nodes/api/device-entrance" -> 200 to Fixtures.entrance(entrance == true)
+            "nodes POST /nodes/api/devices" -> {
+                deviceRemoved = false
+                201 to Fixtures.device()
+            }
+            "nodes GET $DEVICE" -> deviceRemoved?.let { 200 to Fixtures.device(it) } ?: (404 to """{"code":"unknown-device","message":"no such device"}""")
+            "nodes GET $DEVICE/connection" ->
+                if (entrance == true) 200 to Fixtures.nodesConnection() else 409 to """{"code":"no-entrance","message":"off"}"""
             "projects GET $PROJECTS" -> 200 to """{"entries":[{"project":{"id":"p-1","name":"Demo","slug":"demo"}},
                 {"project":{"id":"p-2","name":"Other","slug":"other"}}]}"""
             "projects GET $PROJECTS/demo/work" -> 200 to WORK
@@ -221,6 +245,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         /** A member of an answer that is a technical id; a requirement's id is a readable one. */
         private val TECHNICAL_ID = Regex(""""(id|repoId|parent)":(null|"(?!manual-review)[^"]*"),""")
 
+        const val DEVICE = "/nodes/api/devices/${Fixtures.PEER_ID}"
         const val PEER = "/network-access/api/peers/${Fixtures.PEER_ID}"
 
         const val WORK = """{"entities":[

@@ -99,6 +99,15 @@ class TunnelController(
      */
     fun credentialsChanged() = reconcile(restart = true)
 
+    /** [credentialsChanged] that returns once the tunnel has restarted, or is down in the background. */
+    suspend fun restart() = lock.withLock {
+        stopLocked()
+        if (wanted) startLocked()
+    }
+
+    /** Starts a tunnel that failed to start once more. A running one stays. */
+    fun retry() = reconcile(restart = false)
+
     /**
      * Waits until the tunnel is up and answers its proxy port, or null once [timeout] passed.
      * Every call through the proxied client waits here first.

@@ -5,8 +5,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -24,9 +26,9 @@ sealed interface RedeemResult {
     /**
      * 201: the phone is connected. [tunnelJson] is the connection as `tunnel.Start` takes it
      * (`{peerId, tunnelIp, edge}`). [register]: the token is an invitation, and the person has no
-     * account yet.
+     * account yet. [nodes]: in the network of the nodes (qits-5348), not in the old one.
      */
-    data class Enrolled(val peerId: String, val tunnelJson: String, val register: Boolean) : RedeemResult
+    data class Enrolled(val peerId: String, val tunnelJson: String, val register: Boolean, val nodes: Boolean = false) : RedeemResult
 
     /** 201, but on a network this version of the app does not know. */
     data object UnknownNetwork : RedeemResult
@@ -88,6 +90,7 @@ class RedeemClient(private val client: OkHttpClient) {
                         "name-taken" -> RedeemResult.NameTaken
                         "used-by-another-device" -> RedeemResult.UsedByAnother
                         "revoked" -> RedeemResult.Removed
+                        "too-many-devices" -> RedeemResult.BadRequest(member(text, "message") ?: "you have too many devices")
                         else -> RedeemResult.Failed("$url answered HTTP 409")
                     }
                     else -> RedeemResult.Failed("$url answered HTTP ${response.code}")
@@ -101,7 +104,8 @@ class RedeemClient(private val client: OkHttpClient) {
     private fun enrolled(text: String): RedeemResult = try {
         val answer = json.parseToJsonElement(text).jsonObject
         val connection = answer.getValue("connection").jsonObject
-        if (connection["network"]?.jsonPrimitive?.content != NETWORK) {
+        val network = connection["network"]?.jsonPrimitive?.content
+        if (network != NETWORK && network != NODES) {
             RedeemResult.UnknownNetwork
         } else {
             val tunnel = TunnelJson.ofConnection(connection)
@@ -109,6 +113,7 @@ class RedeemClient(private val client: OkHttpClient) {
                 peerId = TunnelJson.peerId(tunnel),
                 tunnelJson = tunnel.toString(),
                 register = answer["next"]?.jsonObject?.get("step")?.jsonPrimitive?.content == "register",
+                nodes = network == NODES,
             )
         }
     } catch (e: SerializationException) {
@@ -134,6 +139,9 @@ class RedeemClient(private val client: OkHttpClient) {
 
         /** qits-network-access' network, the one [TunnelRefresher] keeps current. */
         const val NETWORK = "qits-private"
+
+        /** The network of the nodes (qits-5348), which [NodesMove] keeps current. */
+        const val NODES = "nodes"
         private val JSON = "application/json".toMediaType()
     }
 }
@@ -147,17 +155,27 @@ object TunnelJson {
      * network-access answers for the same peer, or the first refresh would restart the tunnel.
      */
     fun ofConnection(connection: JsonObject): JsonObject {
-        fun text(from: JsonObject, name: String) = requireNotNull(from[name]) { "$name is missing" }.jsonPrimitive.content
         val server = requireNotNull(connection["server"]) { "server is missing" }.jsonObject
-        val endpoint = text(server, "endpoint")
+        return build(connection, text(connection, "id"), text(server, "publicKey"), text(server, "endpoint"), server["allowedIps"])
+    }
+
+    /** The answer of the nodes to `getDeviceConnection`, as the tunnel (qits-5348). */
+    fun ofNodes(connection: JsonObject): JsonObject = build(
+        connection, text(connection, "device"), text(connection, "publicKey"), text(connection, "endpoint"), connection["allowedIps"],
+    )
+
+    private fun text(from: JsonObject, name: String): String =
+        requireNotNull(from[name]?.jsonPrimitive?.contentOrNull) { "$name is missing" }
+
+    private fun build(connection: JsonObject, id: String, publicKey: String, endpoint: String, allowedIps: JsonElement?): JsonObject {
         val port = requireNotNull(endpoint.substringAfterLast(':', "").toIntOrNull()) { "server.endpoint has no port" }
         val dns = text(connection, "dns")
         return of(
             buildJsonObject {
-                put("peerId", text(connection, "id"))
+                put("peerId", id)
                 put("tunnelIp", text(connection, "address"))
                 putJsonObject("edge") {
-                    put("publicKey", text(server, "publicKey"))
+                    put("publicKey", publicKey)
                     put("publicAddress", endpoint.substringBeforeLast(':').removeSurrounding("[", "]"))
                     put("listenPort", port)
                     put("dnsAddress", dns)
@@ -165,7 +183,7 @@ object TunnelJson {
                     put("mtu", requireNotNull(connection["mtu"]) { "mtu is missing" }.jsonPrimitive.int)
                     put("domain", text(connection, "domain"))
                     // The server's own address is in allowedIps too; the core adds it itself.
-                    put("routedCidrs", JsonArray(server["allowedIps"]?.jsonArray.orEmpty().filter { it.jsonPrimitive.content != "$dns/32" }))
+                    put("routedCidrs", JsonArray(allowedIps?.jsonArray.orEmpty().filter { it.jsonPrimitive.content != "$dns/32" }))
                 }
             },
         )

@@ -160,6 +160,34 @@ class TunnelControllerTest {
     }
 
     @Test
+    fun `a failed start can be tried again, and a running tunnel stays`() = runTest {
+        val (controller, process) = controller()
+        core.failWith = IllegalStateException("resolve the edge: no network")
+        process.foreground(); runCurrent()
+
+        core.failWith = null
+        controller.retry(); runCurrent()
+        assertEquals(State.Up(41234), controller.state.value)
+        controller.retry(); runCurrent()
+        assertEquals(1, core.starts.get())
+    }
+
+    @Test
+    fun `a restart is done when it returns, and starts nothing in the background`() = runTest {
+        val (controller, process) = controller()
+        process.foreground(); runCurrent()
+
+        core.port = 42000
+        controller.restart()
+        assertEquals(State.Up(42000), controller.state.value)
+
+        process.background()
+        controller.restart()
+        assertEquals(State.Stopped, controller.state.value)
+        assertEquals(core.starts.get(), core.stops.get())
+    }
+
+    @Test
     fun `a core that stopped on its own is started again`() = runTest {
         val (controller, _) = controller()
         controller.onStart(Process()); runCurrent()

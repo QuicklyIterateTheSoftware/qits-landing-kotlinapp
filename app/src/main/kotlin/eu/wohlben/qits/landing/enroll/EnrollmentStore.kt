@@ -18,14 +18,38 @@ data class Enrollment(
     val tunnelJson: String,
     val privateKey: String,
     val invitation: String? = null,
+    /** It joined the network of the nodes, and was never in the old one. */
+    val nodesOnly: Boolean = false,
 ) {
     override fun toString(): String = "Enrollment(peerId=$peerId, name=$name, privateKey=<redacted>)"
 }
+
+/** The way of an enrolled phone through the nodes (`nodes.json`). It holds no secret. */
+@Serializable
+data class NodesWay(
+    /** The enrollment it belongs to. With another one the file is a leftover, and counts for nothing. */
+    val peerId: String,
+    /** The tunnel through the nodes, once they gave one. */
+    val tunnelJson: String? = null,
+    val inUse: Boolean = false,
+    /** The nodes were asked to take the phone, and did not refuse. True also when their answer was lost. */
+    val asked: Boolean = false,
+    /** The nodes said that the phone was removed. Its key never gets in again. */
+    val removed: Boolean = false,
+    /** No try before this time (epoch milliseconds). */
+    val notBefore: Long = 0,
+    /** The way in use has not answered since then; null while it does. */
+    val silentSince: Long? = null,
+)
 
 /**
  * The enrollment in app-private storage, one JSON file: the peer id, its name, the tunnel JSON, and
  * the private key sealed by [wrapper] (its IV and ciphertext, base64). An invitation's token is sealed
  * the same way: it is worth an account. The plain key and token exist only in memory. Writes go to a temporary file renamed over the old one, so a crash leaves either.
+ *
+ * **Two networks** (qits-5348). `enrollment.json` keeps the way through qits-network-access, and the one
+ * through the nodes is beside it in `nodes.json` ([NodesWay]), which says which of them is in use. An app
+ * from before does not know that file: it finds its enrollment as it left it.
  *
  * It is the tunnel's [TunnelCredentialsSource]: [current] opens the key on every start, off the
  * main thread.
@@ -53,6 +77,8 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     @Serializable
     private data class SealedJoining(val iv: String, val ciphertext: String)
 
+    private val nodesFile = File(file.parentFile, "nodes.json")
+
     /** Beside [file], whose presence says that the phone is enrolled. */
     private val joiningFile = File(file.parentFile, "joining.json")
 
@@ -65,11 +91,15 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     fun save(enrollment: Enrollment) {
         val sealed = wrapper.seal(enrollment.privateKey.toByteArray(Charsets.UTF_8))
         val invitation = enrollment.invitation?.let { wrapper.seal(it.toByteArray(Charsets.UTF_8)) }
+        nodesFile.delete()
+        if (enrollment.nodesOnly) {
+            writeNodes(NodesWay(enrollment.peerId, enrollment.tunnelJson, inUse = true, asked = true))
+        }
         write(
             Stored(
                 peerId = enrollment.peerId,
                 name = enrollment.name,
-                tunnelJson = enrollment.tunnelJson,
+                tunnelJson = if (enrollment.nodesOnly) NODES_ONLY else enrollment.tunnelJson,
                 iv = B64.encodeToString(sealed.iv),
                 ciphertext = B64.encodeToString(sealed.ciphertext),
                 invitationIv = invitation?.let { B64.encodeToString(it.iv) },
@@ -78,14 +108,43 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
         )
     }
 
+    /** The way through the nodes, or null while this enrollment has none. */
+    @Synchronized
+    fun nodesWay(): NodesWay? = read()?.let(::nodesOf)
+
+    /** The tunnel through qits-network-access, or null when this enrollment has none. */
+    @Synchronized
+    fun oldTunnel(): String? = read()?.tunnelJson?.takeIf { it != NODES_ONLY }
+
+    /** Changes the way through the nodes. Nothing happens once [peerId] is not the enrollment any more. */
+    @Synchronized
+    fun changeNodesWay(peerId: String, change: (NodesWay) -> NodesWay) {
+        val stored = read()?.takeIf { it.peerId == peerId } ?: return
+        val before = nodesOf(stored)
+        val after = change(before ?: NodesWay(peerId))
+        if (after != before) writeNodes(after)
+    }
+
+    private fun nodesOf(stored: Stored): NodesWay? {
+        if (!nodesFile.isFile) return null
+        return try {
+            json.decodeFromString<NodesWay>(nodesFile.readText()).takeIf { it.peerId == stored.peerId }
+        } catch (e: Exception) {
+            log("enrollment: ${nodesFile.name} is unreadable (${e.javaClass.simpleName})")
+            null
+        }
+    }
+
+    private fun writeNodes(way: NodesWay) = write(nodesFile, json.encodeToString(NodesWay.serializer(), way))
+
     /**
-     * Replaces the stored tunnel JSON (a refresh); the key stays as it is. True when it changed,
-     * false when it was the same JSON (in any key order) or nothing is enrolled.
+     * Replaces the stored tunnel JSON of qits-network-access (a refresh); the key stays as it is. True when it
+     * changed, false when it was the same JSON (in any key order) or nothing is enrolled.
      */
     @Synchronized
     fun updateTunnel(tunnelJson: String): Boolean {
         val stored = read() ?: return false
-        if (sameJson(stored.tunnelJson, tunnelJson)) return false
+        if (stored.tunnelJson == NODES_ONLY || sameJson(stored.tunnelJson, tunnelJson)) return false
         write(stored.copy(tunnelJson = tunnelJson))
         return true
     }
@@ -150,7 +209,7 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     fun peerId(): String? = read()?.peerId
 
     /**
-     * The stored enrollment with its key opened, or null when there is none or it cannot be read
+     * The stored enrollment with its key opened and the tunnel in use, or null when there is none or it cannot be read
      * (a corrupt file, or a Keystore key that is gone): then the phone needs enrolling again.
      */
     @Synchronized
@@ -160,7 +219,11 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
             fun open(iv: String, ciphertext: String) =
                 String(wrapper.open(Sealed(B64D.decode(iv), B64D.decode(ciphertext))), Charsets.UTF_8)
             val invitation = stored.invitationIv?.let { iv -> stored.invitationCiphertext?.let { open(iv, it) } }
-            Enrollment(stored.peerId, stored.name, stored.tunnelJson, open(stored.iv, stored.ciphertext), invitation)
+            val tunnel = nodesOf(stored)?.takeIf { it.inUse }?.tunnelJson ?: stored.tunnelJson
+            Enrollment(
+                stored.peerId, stored.name, tunnel, open(stored.iv, stored.ciphertext), invitation,
+                nodesOnly = stored.tunnelJson == NODES_ONLY,
+            )
         } catch (e: Exception) {
             log("enrollment: the stored key cannot be opened (${e.javaClass.simpleName}); enroll again")
             null
@@ -170,6 +233,7 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     @Synchronized
     fun clear() {
         file.delete()
+        nodesFile.delete()
     }
 
     override fun current(): TunnelCredentials? = load()?.let { TunnelCredentials(it.tunnelJson, it.privateKey) }
@@ -185,7 +249,7 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     }
 
     /** The same JSON whatever the key order (the redeem and network-access order the edge differently). */
-    private fun sameJson(a: String, b: String): Boolean = a == b || try {
+    fun sameJson(a: String, b: String): Boolean = a == b || try {
         json.parseToJsonElement(a) == json.parseToJsonElement(b)
     } catch (e: Exception) {
         false
@@ -204,6 +268,13 @@ class EnrollmentStore(private val file: File, private val wrapper: KeyWrapper, p
     }
 
     private companion object {
+        /**
+         * The tunnel in the enrollment of a phone that was never in the old network. An app from before cannot
+         * start it, and that is the point: with a tunnel it would ask qits-network-access, which does not
+         * know the phone, and give the enrollment up.
+         */
+        const val NODES_ONLY = """{"network":"nodes"}"""
+
         /** How many unanswered links keep their key pair. */
         const val MAX_JOINING = 5
 

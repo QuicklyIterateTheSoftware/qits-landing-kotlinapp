@@ -48,6 +48,7 @@ class PeerTunnelPactTest {
         .body(
             PactDslJsonBody()
                 .uuid("id", Fixtures.PEER_ID)
+                .stringType("publicKey", Fixtures.PUBLIC_KEY)
                 .stringType("status", "ACTIVE"),
         )
         .toPact(V4Pact::class.java)
@@ -85,7 +86,7 @@ class PeerTunnelPactTest {
     fun `the peer's status says whether it is active`(server: MockServer) = runBlocking {
         val client = PeerTunnelClient(OkHttpClient(), "${server.getUrl()}/".toHttpUrl())
 
-        assertEquals(PeerResult.Active, client.peer(Fixtures.PEER_ID))
+        assertEquals(PeerResult.Active(Fixtures.PUBLIC_KEY), client.peer(Fixtures.PEER_ID))
     }
 
     @Test

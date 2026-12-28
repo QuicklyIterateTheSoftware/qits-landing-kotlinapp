@@ -45,6 +45,35 @@ object Fixtures {
          "tunnelIp":"100.96.0.10","peerId":"$PEER_ID"}
     """.trimIndent()
 
+    /** The nodes' `getDeviceConnection` (golden master `an-entrance-for-devices-asked-by-the-person`), of this phone. */
+    fun nodesConnection(node: String = "platform") = """
+        {"device":"$PEER_ID","address":"100.99.0.1","addressRange":"100.99.0.0/24","dns":"10.231.0.1","domain":"wohlben.eu",
+         "mtu":1280,"publicKey":"AAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc=",
+         "endpoint":"public.$node.nodes.wohlben.eu:27812","allowedIps":["10.231.0.0/16"],"config":"# unused"}
+    """.trimIndent()
+
+    /** [nodesConnection] as the tunnel core takes it. */
+    fun nodesTunnel(node: String = "platform") = """
+        {"peerId":"$PEER_ID","tunnelIp":"100.99.0.1","edge":{"publicKey":"AAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc=",
+         "publicAddress":"public.$node.nodes.wohlben.eu","listenPort":27812,"dnsAddress":"10.231.0.1","tunnelCidr":"100.99.0.0/24",
+         "mtu":1280,"domain":"wohlben.eu","routedCidrs":["10.231.0.0/16"]}}
+    """.trimIndent()
+
+    /** The nodes' `getDevice`, of this phone. */
+    fun device(removed: Boolean = false) = """
+        {"id":"$PEER_ID","owner":"operator","name":"pixel-8","publicKey":"$PUBLIC_KEY","address":"100.99.0.1","managed":true,
+         "createdAt":"2026-01-01T00:00:00Z","createdBy":"operator","lastSeenAt":null,
+         "removedAt":${if (removed) "\"2026-01-01T00:00:00Z\"" else "null"},"removedBy":null,"removedReason":null}
+    """.trimIndent()
+
+    /** The nodes' `getDeviceEntrance`. */
+    fun entrance(open: Boolean = true) =
+        if (open) {
+            """{"node":{"id":"n","target":"platform"},"endpoint":"public.platform.nodes.wohlben.eu:27812","publicKey":"k","setAt":"2026-01-01T00:00:00Z","setBy":"operator","problem":null}"""
+        } else {
+            """{"node":null,"endpoint":null,"publicKey":null,"setAt":null,"setBy":null,"problem":null}"""
+        }
+
     /** network-access's `getPeer` answer (golden master `a-device-peer-behind-a-gateway-that-routes-the-overlay`). */
     fun peer(status: String) = """
         {"id":"$PEER_ID","kind":"DEVICE","management":"CLIENT","name":"pixel-8","publicKey":"$PUBLIC_KEY",

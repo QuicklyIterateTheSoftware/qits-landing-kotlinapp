@@ -1,6 +1,8 @@
 package eu.wohlben.qits.landing.enroll
 
 import eu.wohlben.qits.landing.tunnel.TunnelCredentials
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -88,6 +90,65 @@ class EnrollmentStoreTest {
 
         assertFalse(store.updateTunnel(reordered))
         assertEquals(Fixtures.tunnel(), store.load()!!.tunnelJson)
+    }
+
+    /** What the app before qits-5348 reads of `enrollment.json`. Frozen: never adapt it to the app of today. */
+    @Serializable
+    private data class StoredBefore(val version: Int = 1, val peerId: String, val name: String, val tunnelJson: String, val iv: String, val ciphertext: String)
+
+    private fun readByTheAppBefore(): StoredBefore =
+        Json { ignoreUnknownKeys = true }.decodeFromString(File(dir, "enrollment.json").readText())
+
+    @Test
+    fun `the way through the nodes stands beside the old one, which the app before still finds`() {
+        val store = store()
+        store.save(enrollment)
+        val before = File(dir, "enrollment.json").readText()
+        assertNull(store.nodesWay())
+
+        store.changeNodesWay(Fixtures.PEER_ID) { it.copy(tunnelJson = Fixtures.nodesTunnel()) }
+        assertEquals(Fixtures.tunnel(), store().current()!!.tunnelJson, "stored is not in use")
+
+        store.changeNodesWay(Fixtures.PEER_ID) { it.copy(inUse = true) }
+        assertEquals(TunnelCredentials(Fixtures.nodesTunnel(), Fixtures.PRIVATE_KEY), store().current())
+        assertEquals(Fixtures.tunnel(), store().oldTunnel())
+        assertEquals(before, File(dir, "enrollment.json").readText(), "not a byte of it changed")
+        assertEquals(Fixtures.tunnel(), readByTheAppBefore().tunnelJson)
+
+        store.clear()
+        assertEquals(emptyList<String>(), dir.list()!!.toList())
+    }
+
+    @Test
+    fun `a leftover or unreadable file of the nodes leaves the enrollment alone`() {
+        val store = store()
+        store.save(enrollment)
+        store.changeNodesWay(Fixtures.PEER_ID) { it.copy(tunnelJson = Fixtures.nodesTunnel(), inUse = true) }
+        val nodes = File(dir, "nodes.json")
+        val ofAnother = nodes.readText().replaceFirst(Fixtures.PEER_ID, "00000000-0000-4000-8000-000000000002")
+
+        for (text in listOf(ofAnother, "{not json", "")) {
+            nodes.writeText(text)
+            assertNull(store().nodesWay(), text)
+            assertEquals(Fixtures.tunnel(), store().current()!!.tunnelJson)
+        }
+        store.changeNodesWay("00000000-0000-4000-8000-000000000002") { it.copy(inUse = true) }
+        assertEquals("", nodes.readText(), "another enrollment's change is none")
+    }
+
+    @Test
+    fun `a phone that joined the nodes has no old way, and the app before keeps its enrollment`() {
+        val joined = enrollment.copy(tunnelJson = Fixtures.nodesTunnel(), nodesOnly = true)
+        store().save(joined)
+
+        assertEquals(joined, store().load())
+        assertEquals(Fixtures.nodesTunnel(), store().current()!!.tunnelJson)
+        assertNull(store().oldTunnel())
+        assertFalse(store().updateTunnel(Fixtures.tunnel()))
+        // It has no tunnel the old app can start: with one it would ask network-access, and give the phone up.
+        val before = readByTheAppBefore()
+        assertEquals(Fixtures.PEER_ID, before.peerId)
+        assertFalse("edge" in before.tunnelJson)
     }
 
     @Test

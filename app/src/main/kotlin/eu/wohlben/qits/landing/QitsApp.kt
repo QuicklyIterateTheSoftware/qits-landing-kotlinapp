@@ -15,6 +15,8 @@ import eu.wohlben.qits.landing.enroll.AndroidKeystoreWrapper
 import eu.wohlben.qits.landing.enroll.Enroller
 import eu.wohlben.qits.landing.enroll.EnrollmentStore
 import eu.wohlben.qits.landing.enroll.GomobileKeyPairGenerator
+import eu.wohlben.qits.landing.enroll.NodesClient
+import eu.wohlben.qits.landing.enroll.NodesMove
 import eu.wohlben.qits.landing.enroll.PeerTunnelClient
 import eu.wohlben.qits.landing.enroll.RedeemClient
 import eu.wohlben.qits.landing.enroll.TunnelRefresher
@@ -23,9 +25,11 @@ import eu.wohlben.qits.landing.panes.StoredPaneChoices
 import eu.wohlben.qits.landing.releases.ReleaseClient
 import eu.wohlben.qits.landing.tunnel.EdgeWatch
 import eu.wohlben.qits.landing.tunnel.GomobileTunnelCore
+import eu.wohlben.qits.landing.tunnel.HttpsWayTrial
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.tunnel.TunnelCore
 import eu.wohlben.qits.landing.tunnel.TunnelHttp
+import eu.wohlben.qits.landing.tunnel.TunnelWays
 import eu.wohlben.qits.landing.update.ApkDownloader
 import eu.wohlben.qits.landing.update.ApkStore
 import eu.wohlben.qits.landing.update.SelfUpdate
@@ -100,7 +104,8 @@ open class QitsApp : Application() {
     /**
      * Keeps the stored tunnel JSON current (the peer is managed `CLIENT`): on every start and every
      * 15 minutes while the app is in front and signed in, it asks network-access for the peer and
-     * its tunnel, restarts the tunnel on a changed one and unenrolls on a revoked peer.
+     * its tunnel, restarts the tunnel on a changed one and unenrolls on a revoked peer. It also brings the
+     * phone to the network of the nodes ([NodesMove], qits-5348).
      */
     lateinit var tunnelRefresher: TunnelRefresher
         private set
@@ -141,7 +146,8 @@ open class QitsApp : Application() {
         val log: (String) -> Unit = { Log.i(TAG, it) }
         val direct = ApkStore.directClient()
         enrollment = EnrollmentStore(File(privateFiles, "enrollment.json"), AndroidKeystoreWrapper(), log)
-        tunnel = TunnelController(tunnelCore(log), enrollment, scope, log)
+        val core = tunnelCore(log)
+        tunnel = TunnelController(core, enrollment, scope, log)
         edge = EdgeWatch(tunnel)
         http = TunnelHttp.client(tunnel, baseClient()).newBuilder().addInterceptor(edge).build()
         session = AuthSession(
@@ -175,6 +181,13 @@ open class QitsApp : Application() {
             // A session without its peer is bound to a peer that is gone: drop it.
             if (!enrollment.isEnrolled && session.isSignedIn) session.signOut()
         }
+        val move = NodesMove(
+            nodes = NodesClient(authenticated, NodesClient.base(info.domain)),
+            store = enrollment,
+            trial = HttpsWayTrial(core, baseClient(), tunnel, HttpsWayTrial.urls(info.domain), log = log),
+            ways = TunnelWays(tunnel, session, edge, http) { if (session.isSignedIn) panes.loadProjects() },
+            log = log,
+        )
         tunnelRefresher = TunnelRefresher(
             client = PeerTunnelClient(authenticated, PeerTunnelClient.base(info.domain)),
             store = enrollment,
@@ -182,6 +195,7 @@ open class QitsApp : Application() {
             onChanged = tunnel::credentialsChanged,
             onRevoked = enroller::revoked,
             log = log,
+            move = move,
         )
         // Lives as the tunnel does: from onStart to onStop, and only with a session.
         scope.launch {
@@ -210,6 +224,7 @@ open class QitsApp : Application() {
         scope.launch {
             tunnel.state.collect { if (it is TunnelController.State.Stopped) http.connectionPool.evictAll() }
         }
+        scope.launch { move.watch(tunnel.inFront) }
         ProcessLifecycleOwner.get().lifecycle.addObserver(tunnel)
 
         installer = SystemApkInstaller(this)

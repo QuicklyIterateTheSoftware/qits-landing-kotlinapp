@@ -83,6 +83,20 @@ class RedeemClientTest {
     }
 
     @Test
+    fun `a connection of the nodes is a tunnel too`() = runTest {
+        val answer = """{"connection":{"network":"nodes","id":"${Fixtures.PEER_ID}","address":"100.99.0.1","addressRange":"100.99.0.0/24",
+            "dns":"10.231.0.1","domain":"wohlben.eu","mtu":1280,"server":{"publicKey":"AAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc=",
+            "endpoint":"public.platform.nodes.wohlben.eu:27812","allowedIps":["10.231.0.0/16"]}},"next":{"step":"sign-in"}}"""
+
+        val joined = assertInstanceOf(RedeemResult.Enrolled::class.java, redeem(201, answer))
+
+        assertTrue(joined.nodes)
+        assertEquals(Json.parseToJsonElement(Fixtures.nodesTunnel()), Json.parseToJsonElement(joined.tunnelJson))
+        val refused = redeem(409, """{"code":"too-many-devices","message":"Remove one."}""")
+        assertEquals(RedeemResult.BadRequest("Remove one."), refused)
+    }
+
+    @Test
     fun `an answer that is no connection fails, without the token in the reason`() = runTest {
         for (body in listOf(
             "<html/>",

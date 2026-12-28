@@ -25,3 +25,5 @@ contracts:
     qits-projects-goservice: { packages: [maven] }
     # The approvals pane: the requests, one with its changes, and its approval (qits-4203).
     qits-release-service: { packages: [maven] }
+    # The move to the network of the nodes, and the phone's config there (qits-5348).
+    nodes-control-goservice: { packages: [maven] }
