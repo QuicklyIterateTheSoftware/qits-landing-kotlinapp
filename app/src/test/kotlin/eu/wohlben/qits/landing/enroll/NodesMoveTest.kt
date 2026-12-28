@@ -67,7 +67,7 @@ class NodesMoveTest {
         ).apply { restore() }
         private val authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
         val trial = HttpsWayTrial(estate.core, estate.trusting(), tunnel, HttpsWayTrial.urls(FakeEstate.DOMAIN), limit = 700.milliseconds)
-        private val ways = TunnelWays(tunnel, session, edge, calls, patience = 200.milliseconds)
+        val ways = TunnelWays(tunnel, session, edge, calls, patience = 200.milliseconds)
         val move = NodesMove(
             NodesClient(authenticated, NodesClient.base(FakeEstate.DOMAIN), FakeEstate.DOMAIN), store, trial, ways, { now }, { logged += it },
         )
@@ -492,6 +492,27 @@ class NodesMoveTest {
         assertEquals(setOf(0), early.toSet())
         assertStays()
         dead.close()
+    }
+
+    @Test
+    fun `a token call under way gets its answer before the tunnel is changed`() {
+        val changes: List<suspend () -> Unit> = listOf({ phone.ways.switch {} }, { phone.ways.tryInstead({ true }) {} })
+        for (change in changes) {
+            val tunnel = estate.core.tunnels.last()
+            val asked = java.util.concurrent.CountDownLatch(1)
+            val answered = java.util.concurrent.CompletableFuture.supplyAsync {
+                phone.session.whileIdle {
+                    asked.countDown()
+                    Thread.sleep(300)
+                    tunnel.isRunning
+                }
+            }
+            asked.await()
+            runBlocking { change() }
+
+            assertTrue(answered.get(), "the tunnel was still there for the answer")
+            assertFalse(tunnel.isRunning)
+        }
     }
 
     @Test
