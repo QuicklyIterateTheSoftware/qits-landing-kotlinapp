@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug-only manifest overlay: allows cleartext HTTP on *.localhost for WebAppOnDeviceTest.
+     Never included in release builds. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application android:networkSecurityConfig="@xml/debug_network_security" />
+
+</manifest>

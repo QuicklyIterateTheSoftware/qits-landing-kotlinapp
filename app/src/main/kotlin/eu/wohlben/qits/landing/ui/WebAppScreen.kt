@@ -1,0 +1,402 @@
+package eu.wohlben.qits.landing.ui
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
+import eu.wohlben.qits.landing.R
+import eu.wohlben.qits.landing.tunnel.TunnelController
+import eu.wohlben.qits.landing.web.HardenedWebChromeClient
+import eu.wohlben.qits.landing.web.NavigationAction
+import eu.wohlben.qits.landing.web.WebAddress
+import eu.wohlben.qits.landing.web.WebProxy
+import eu.wohlben.qits.landing.web.WebSecurity
+import eu.wohlben.qits.landing.web.WebSession
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+
+/**
+ * The web landing app inside a hardened in-app [WebView] routed through [webProxy] (qits-5870).
+ *
+ * Kept mounted above the tab switch while signed in so switching tabs or backgrounding preserves
+ * the live page without reloading. Never creates a [WebView] or loads a URL until
+ * `webProxy.supported && appliedPort == tunnel.proxyPort`. Signals [WebView.setNetworkAvailable]
+ * as soon as [tunnelState] leaves `Up` (even while backgrounded) and again only after the new
+ * proxy port is active, so Chromium dispatches `window` `online` after the proxy is ready.
+ */
+@Composable
+fun WebAppScreen(
+    domain: String,
+    url: String,
+    navigateRequest: Pair<Long, String>?,
+    tunnelState: StateFlow<TunnelController.State>,
+    webProxy: WebProxy,
+    webSession: WebSession?,
+    visible: Boolean,
+    onUrlChanged: (String) -> Unit,
+    onBackToNative: () -> Unit,
+    modifier: Modifier = Modifier,
+    allowCleartextLocalhost: Boolean = false,
+    onWebViewChanged: (WebView?) -> Unit = {},
+) {
+    if (!webProxy.supported) {
+        BackHandler(enabled = visible, onBack = onBackToNative)
+        if (visible) {
+            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = stringResource(R.string.web_no_proxy),
+                    modifier = Modifier.padding(24.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        return
+    }
+
+    val tunnel by tunnelState.collectAsState()
+    val appliedPort by webProxy.appliedPort.collectAsState()
+    val proxyPort = (tunnel as? TunnelController.State.Up)?.proxyPort
+    val proxyReady = proxyPort != null && appliedPort == proxyPort
+
+    val host = remember { WebViewHost() }
+    val latestOnUrlChanged by rememberUpdatedState(onUrlChanged)
+    val latestOnBackToNative by rememberUpdatedState(onBackToNative)
+    val latestOnWebViewChanged by rememberUpdatedState(onWebViewChanged)
+
+    var containerReady by remember { mutableStateOf(false) }
+    var recreateCount by remember { mutableIntStateOf(0) }
+    var downloadUnsupported by remember { mutableStateOf(false) }
+    var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+
+    SideEffect {
+        host.currentUrl = url
+    }
+
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val callback = pendingFileCallback
+        pendingFileCallback = null
+        callback?.onReceiveValue(extractFileChooserUris(result.resultCode, result.data))
+    }
+
+    fun destroyCurrentWebView() {
+        val view = host.webView ?: return
+        host.webView = null
+        host.isOnline = false
+        host.lastOnlinePort = null
+        latestOnWebViewChanged(null)
+        view.stopLoading()
+        view.clearCache(true)
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.destroy()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingFileCallback?.onReceiveValue(null)
+            pendingFileCallback = null
+        }
+    }
+
+    DisposableEffect(webSession) {
+        val unregister = webSession?.registerWebView { destroyCurrentWebView() }
+        onDispose {
+            unregister?.invoke()
+            destroyCurrentWebView()
+        }
+    }
+
+    BackHandler(enabled = visible) {
+        val view = host.webView
+        if (view != null && view.canGoBack()) {
+            view.goBack()
+        } else {
+            latestOnBackToNative()
+        }
+    }
+
+    // Tracks tunnel + proxy state directly off StateFlows so setNetworkAvailable(false) runs even
+    // while the Activity is stopped in the background and setNetworkAvailable(true) runs only once
+    // the new proxy port is active in Chromium.
+    LaunchedEffect(tunnelState, webProxy) {
+        combine(tunnelState, webProxy.appliedPort) { state, applied ->
+            val port = (state as? TunnelController.State.Up)?.proxyPort
+            if (port != null && applied == port) port else null
+        }.collect { readyPort ->
+            val view = host.webView ?: return@collect
+            if (readyPort == null) {
+                if (host.isOnline) {
+                    view.setNetworkAvailable(false)
+                    host.isOnline = false
+                }
+            } else {
+                if (!host.isOnline) {
+                    view.setNetworkAvailable(true)
+                    host.isOnline = true
+                } else if (host.lastOnlinePort != null && host.lastOnlinePort != readyPort) {
+                    view.setNetworkAvailable(false)
+                    view.setNetworkAvailable(true)
+                }
+                host.lastOnlinePort = readyPort
+            }
+        }
+    }
+
+    LaunchedEffect(containerReady, proxyReady, proxyPort, navigateRequest, recreateCount) {
+        if (navigateRequest != null && navigateRequest.first != host.handledNavigateSeq) {
+            host.handledNavigateSeq = navigateRequest.first
+            host.pendingUrl = navigateRequest.second
+        }
+        if (!proxyReady) return@LaunchedEffect
+        val activePort = proxyPort
+        val existing = host.webView
+        if (existing == null) {
+            val container = host.container ?: return@LaunchedEffect
+            val created = WebView(container.context).apply {
+                WebSecurity.harden(this)
+                webViewClient = LandingWebViewClient(
+                    domain = domain,
+                    allowCleartextLocalhost = allowCleartextLocalhost,
+                    onInDomainUrl = { latestOnUrlChanged(it) },
+                    onRendererGone = { dead ->
+                        if (dead === host.webView) {
+                            host.webView = null
+                            host.isOnline = false
+                            host.lastOnlinePort = null
+                            latestOnWebViewChanged(null)
+                            (dead.parent as? ViewGroup)?.removeView(dead)
+                            dead.destroy()
+                            host.pendingUrl = host.currentUrl
+                            recreateCount++
+                        }
+                    },
+                )
+                webChromeClient = object : HardenedWebChromeClient() {
+                    override fun onShowFileChooser(
+                        webView: WebView,
+                        filePathCallback: ValueCallback<Array<Uri>>,
+                        fileChooserParams: FileChooserParams,
+                    ): Boolean {
+                        pendingFileCallback?.onReceiveValue(null)
+                        pendingFileCallback = filePathCallback
+                        val chooserIntent = fileChooserParams.createIntent().apply {
+                            if (fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            }
+                        }
+                        try {
+                            fileChooserLauncher.launch(chooserIntent)
+                        } catch (_: ActivityNotFoundException) {
+                            pendingFileCallback = null
+                            filePathCallback.onReceiveValue(null)
+                        } catch (_: SecurityException) {
+                            pendingFileCallback = null
+                            filePathCallback.onReceiveValue(null)
+                        }
+                        return true
+                    }
+                }
+                setDownloadListener { _, _, _, _, _ ->
+                    downloadUnsupported = true
+                }
+            }
+            container.removeAllViews()
+            container.addView(
+                created,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+            host.webView = created
+            host.isOnline = true
+            host.lastOnlinePort = activePort
+            latestOnWebViewChanged(created)
+            val target = host.pendingUrl ?: host.currentUrl
+            host.pendingUrl = null
+            if (target.isNotEmpty()) {
+                created.loadUrl(target)
+            }
+        } else {
+            val target = host.pendingUrl
+            if (target != null) {
+                host.pendingUrl = null
+                existing.loadUrl(target)
+            }
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                FrameLayout(context).apply {
+                    visibility = if (visible) View.VISIBLE else View.INVISIBLE
+                }.also {
+                    host.container = it
+                    containerReady = true
+                }
+            },
+            update = { container ->
+                container.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+            },
+        )
+        if (visible && !proxyReady) {
+            Surface(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator()
+                    Text(
+                        text = stringResource(R.string.web_waiting_for_tunnel),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
+        if (visible && downloadUnsupported) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = MaterialTheme.shapes.medium,
+                tonalElevation = 4.dp,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.web_download_unsupported),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    TextButton(onClick = { downloadUnsupported = false }) {
+                        Text(stringResource(R.string.dismiss))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private class WebViewHost {
+    var container: FrameLayout? = null
+    var webView: WebView? = null
+    var isOnline: Boolean = false
+    var lastOnlinePort: Int? = null
+    var handledNavigateSeq: Long = 0L
+    var pendingUrl: String? = null
+    var currentUrl: String = ""
+}
+
+private class LandingWebViewClient(
+    private val domain: String,
+    private val allowCleartextLocalhost: Boolean,
+    private val onInDomainUrl: (String) -> Unit,
+    private val onRendererGone: (WebView) -> Unit,
+) : WebViewClient() {
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val target = request.url.toString()
+        return when (WebAddress.classify(target, domain, allowCleartextLocalhost)) {
+            NavigationAction.IN_APP -> false
+            NavigationAction.EXTERNAL_BROWSER -> {
+                openExternalBrowser(view.context, target)
+                true
+            }
+            NavigationAction.BLOCK -> true
+        }
+    }
+
+    override fun onPageCommitVisible(view: WebView, url: String) {
+        rememberIfInDomain(url)
+    }
+
+    override fun onPageFinished(view: WebView, url: String) {
+        rememberIfInDomain(url)
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        rememberIfInDomain(url)
+    }
+
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        onRendererGone(view)
+        return true
+    }
+
+    private fun rememberIfInDomain(url: String) {
+        if (WebAddress.isInDomain(url, domain, allowCleartextLocalhost)) {
+            onInDomainUrl(url)
+        }
+    }
+}
+
+private fun openExternalBrowser(context: Context, url: String) {
+    val externalIntent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
+        addCategory(Intent.CATEGORY_BROWSABLE)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(externalIntent)
+    } catch (_: ActivityNotFoundException) {
+        // No external browser available on this device.
+    }
+}
+
+private fun extractFileChooserUris(resultCode: Int, data: Intent?): Array<Uri>? {
+    if (resultCode != Activity.RESULT_OK || data == null) return null
+    val clipData = data.clipData
+    if (clipData != null && clipData.itemCount > 0) {
+        val uris = (0 until clipData.itemCount).mapNotNull { clipData.getItemAt(it).uri }
+        if (uris.isNotEmpty()) return uris.toTypedArray()
+    }
+    data.data?.let { return arrayOf(it) }
+    return WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+}

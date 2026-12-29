@@ -1,0 +1,100 @@
+package eu.wohlben.qits.landing.web
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class WebAddressTest {
+
+    private val domain = "example.test"
+
+    @Test
+    fun `builds landing root and deep link URLs with safe path encoding`() {
+        assertEquals("https://qits.example.test/", WebAddress.landingRoot(domain))
+        assertEquals("https://qits.example.test/", WebAddress.landingRoot("  EXAMPLE.TEST. "))
+        assertEquals(
+            "https://qits.example.test/projects/qits/work/detail/qits-5870",
+            WebAddress.workItem(domain, "qits", "qits-5870"),
+        )
+        assertEquals(
+            "https://qits.example.test/projects/qits/releases/requests/qits-rr-42",
+            WebAddress.releaseRequest(domain, "qits", "qits-rr-42"),
+        )
+        assertEquals(
+            "https://idp.qits.example.test/idp/api/auth/logout",
+            WebAddress.logoutUrl(domain).toString(),
+        )
+        // Path segments with slashes or query/fragment characters are percent-encoded.
+        assertEquals(
+            "https://qits.example.test/projects/a%2Fb/work/detail/id%3Fx=1%23frag",
+            WebAddress.workItem(domain, "a/b", "id?x=1#frag"),
+        )
+        assertEquals(
+            "https://qits.example.test/projects/a%20b/releases/requests/rr%2F1",
+            WebAddress.releaseRequest(domain, "a b", "rr/1"),
+        )
+    }
+
+    @Test
+    fun `keeps HTTPS platform domain and subdomains in-app`() {
+        assertEquals(NavigationAction.IN_APP, WebAddress.classify("https://example.test/", domain))
+        assertEquals(NavigationAction.IN_APP, WebAddress.classify("https://qits.example.test/", domain))
+        assertEquals(NavigationAction.IN_APP, WebAddress.classify("https://idp.qits.example.test/idp/login", domain))
+        assertEquals(NavigationAction.IN_APP, WebAddress.classify("HTTPS://QITS.EXAMPLE.TEST/projects/demo", domain))
+        assertEquals(NavigationAction.IN_APP, WebAddress.classify("https://qits.example.test:8443/projects/demo", domain))
+        assertTrue(WebAddress.isInDomain("https://workspaces.qits.example.test/term", domain))
+    }
+
+    @Test
+    fun `sends external HTTP and HTTPS URLs and suffix traps to external browser`() {
+        assertEquals(NavigationAction.EXTERNAL_BROWSER, WebAddress.classify("https://example.com/", domain))
+        assertEquals(NavigationAction.EXTERNAL_BROWSER, WebAddress.classify("http://example.com/docs", domain))
+        // Suffix traps without dot boundary must never match in-app.
+        assertEquals(NavigationAction.EXTERNAL_BROWSER, WebAddress.classify("https://evilexample.test/", domain))
+        assertEquals(NavigationAction.EXTERNAL_BROWSER, WebAddress.classify("https://not-example.test/", domain))
+        assertEquals(NavigationAction.EXTERNAL_BROWSER, WebAddress.classify("https://example.test.evil.com/", domain))
+        // Cleartext HTTP on the platform domain is not kept in-app.
+        assertEquals(NavigationAction.EXTERNAL_BROWSER, WebAddress.classify("http://qits.example.test/", domain))
+        assertEquals(NavigationAction.EXTERNAL_BROWSER, WebAddress.classify("http://example.test/", domain))
+        assertFalse(WebAddress.isInDomain("http://qits.example.test/", domain))
+        assertFalse(WebAddress.isInDomain("https://evilexample.test/", domain))
+    }
+
+    @Test
+    fun `allows cleartext localhost only when explicitly opted in for instrumentation tests`() {
+        assertEquals(NavigationAction.EXTERNAL_BROWSER, WebAddress.classify("http://qits.localhost:8080/", "localhost"))
+        assertEquals(
+            NavigationAction.IN_APP,
+            WebAddress.classify("http://qits.localhost:8080/", "localhost", allowCleartextLocalhost = true),
+        )
+        // Non-localhost domains never allow cleartext even if the flag is true.
+        assertEquals(
+            NavigationAction.EXTERNAL_BROWSER,
+            WebAddress.classify("http://qits.example.test/", domain, allowCleartextLocalhost = true),
+        )
+    }
+
+    @Test
+    fun `blocks non-HTTP schemes and malformed or hostless URLs`() {
+        val blocked = listOf(
+            "intent://scan/#Intent;scheme=qits;package=eu.wohlben.qits.landing;end",
+            "file:///etc/passwd",
+            "content://com.android.providers.downloads/1",
+            "javascript:alert(1)",
+            "blob:https://qits.example.test/550e8400-e29b-41d4-a716-446655440000",
+            "data:text/html,<script>alert(1)</script>",
+            "mailto:person@example.test",
+            "tel:+49123456789",
+            "",
+            "not-a-url",
+            "https://",
+            "http://",
+            "https:///missing-host",
+        )
+        for (url in blocked) {
+            assertEquals(NavigationAction.BLOCK, WebAddress.classify(url, domain), "Expected BLOCK for $url")
+            assertFalse(WebAddress.isInDomain(url, domain), "Expected !isInDomain for $url")
+        }
+    }
+}

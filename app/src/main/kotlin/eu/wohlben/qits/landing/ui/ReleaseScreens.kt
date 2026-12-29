@@ -80,7 +80,7 @@ private fun carried(request: ReleaseRequest): String =
  * Approve, for exactly the fold on show and only after a second press that names it.
  */
 @Composable
-fun ReleaseRequestScreen(panes: Panes, key: RequestKey, onBack: () -> Unit) {
+fun ReleaseRequestScreen(panes: Panes, key: RequestKey, onBack: () -> Unit, onOpenInWeb: (() -> Unit)? = null) {
     val loaded by panes.request.collectAsState()
     val approving by panes.approving.collectAsState()
     // What is loaded may still be the request opened before, for one frame.
@@ -88,7 +88,7 @@ fun ReleaseRequestScreen(panes: Panes, key: RequestKey, onBack: () -> Unit) {
     // The fold the person pressed Approve on: a refresh behind the dialog never changes it.
     var confirming by remember(key) { mutableStateOf<Pair<ReleaseRequest, String>?>(null) }
     Column(modifier = Modifier.fillMaxSize()) {
-        DetailHead(key.qualifiedId, shown.value?.request?.repoName, onBack)
+        DetailHead(key.qualifiedId, shown.value?.request?.repoName, onBack, onOpenInWeb)
         LoadedPane(shown, onRetry = panes::refreshRequest) { detail ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),

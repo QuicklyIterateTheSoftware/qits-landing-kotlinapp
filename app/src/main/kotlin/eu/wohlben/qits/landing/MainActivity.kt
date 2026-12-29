@@ -67,6 +67,7 @@ fun QitsUi(app: QitsApp) {
         SignInScreen(
             url = request.url.toString(),
             proxyPort = (tunnel as? TunnelController.State.Up)?.proxyPort,
+            webProxy = app.webProxy,
             exchanging = signIn is SignInState.Exchanging,
             onNavigation = app.signIn::onNavigation,
             // Without the tunnel the page fails too, and is loaded again once it is up.
@@ -106,6 +107,10 @@ fun QitsUi(app: QitsApp) {
                 (update !is UpdateState.Idle && update !is UpdateState.Checking && update !is UpdateState.UpToDate),
             silent = silent,
             onEnrollAgain = enrollAgain,
+            webDomain = app.domain,
+            tunnelState = app.tunnel.state,
+            webProxy = app.webProxy,
+            webSession = app.webSession,
             phone = home,
         )
     } else {

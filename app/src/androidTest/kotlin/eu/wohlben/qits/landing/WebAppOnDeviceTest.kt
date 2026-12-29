@@ -1,0 +1,384 @@
+package eu.wohlben.qits.landing
+
+import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.content.Context
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.webkit.ProxyController
+import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewFeature
+import eu.wohlben.qits.landing.auth.Callback
+import eu.wohlben.qits.landing.tunnel.TunnelController
+import eu.wohlben.qits.landing.ui.QitsTheme
+import eu.wohlben.qits.landing.ui.SignInScreen
+import eu.wohlben.qits.landing.ui.WebAppScreen
+import eu.wohlben.qits.landing.web.NavigationAction
+import eu.wohlben.qits.landing.web.StoredPendingClear
+import eu.wohlben.qits.landing.web.WebAddress
+import eu.wohlben.qits.landing.web.WebProxy
+import eu.wohlben.qits.landing.web.WebSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * End-to-end device test for qits-5870: exercises [WebProxy], [SignInScreen], [WebAppScreen],
+ * [WebSession], and [WebAddress] on a real Android WebView over [WebAppTestSite].
+ */
+class WebAppOnDeviceTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val activity by lazy { compose.activity }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val site = WebAppTestSite()
+    private val doorsToClose = mutableListOf<WebAppTestSite.Door>()
+    private var inspectWeb: WebView? = null
+
+    @After
+    fun tearDown() {
+        doorsToClose.forEach { runCatching { it.close() } }
+        main {
+            inspectWeb?.let {
+                (it.parent as? ViewGroup)?.removeView(it)
+                it.destroy()
+            }
+            inspectWeb = null
+        }
+        val cleared = CountDownLatch(1)
+        main {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                ProxyController.getInstance().clearProxyOverride(Runnable::run) { cleared.countDown() }
+            } else {
+                cleared.countDown()
+            }
+        }
+        cleared.await(WAIT, TimeUnit.MILLISECONDS)
+        wipeAllWebData()
+        activity.deleteSharedPreferences(PREFS_NAME)
+        scope.cancel()
+        site.close()
+    }
+
+    @Test
+    fun webAppFlowsThroughProxyReconnectsAfterBackgroundAndWipesOffline() {
+        assumeTrue("WebView PROXY_OVERRIDE required", WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE))
+
+        val tunnelState = MutableStateFlow<TunnelController.State>(TunnelController.State.Stopped)
+        val webProxy = WebProxy(tunnelState, scope)
+        val prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val pendingStore = StoredPendingClear(prefs)
+        val webSession = WebSession(
+            logoutUrl = "${site.idp}/idp/api/auth/logout".toHttpUrl(),
+            http = OkHttpClient(),
+            isTunnelUp = { tunnelState.value is TunnelController.State.Up },
+            pendingStore = pendingStore,
+            scope = scope,
+        )
+
+        // 1. SignInScreen through WebProxy: /idp/authorize goes strictly through the tunnel door,
+        //    ZERO direct hits, and leaving SignInScreen does not clear the proxy override.
+        val signInDoor = openDoor("sign-in")
+        tunnelState.value = TunnelController.State.Up(signInDoor.port)
+        var showSignIn by mutableStateOf(true)
+        var showWeb by mutableStateOf(false)
+        var callbackHit = false
+        var activeWebView: WebView? = null
+
+        compose.setContent {
+            QitsTheme {
+                if (showSignIn) {
+                    SignInScreen(
+                        url = "${site.idp}/idp/authorize",
+                        proxyPort = signInDoor.port,
+                        webProxy = webProxy,
+                        exchanging = false,
+                        onNavigation = { url -> Callback.isCallback(url).also { if (it) callbackHit = true } },
+                        onPageFailed = {},
+                        onCancel = {},
+                    )
+                }
+                if (showWeb) {
+                    WebAppScreen(
+                        domain = "localhost",
+                        url = "${site.web}/",
+                        navigateRequest = null,
+                        tunnelState = tunnelState,
+                        webProxy = webProxy,
+                        webSession = webSession,
+                        visible = true,
+                        onUrlChanged = {},
+                        onBackToNative = {},
+                        allowCleartextLocalhost = true,
+                        onWebViewChanged = { activeWebView = it },
+                    )
+                }
+            }
+        }
+
+        compose.waitUntil(WAIT) { callbackHit }
+        compose.runOnUiThread { showSignIn = false }
+        compose.waitForIdle()
+        assertEquals("sign-in requests must use only sign-in door", setOf("sign-in"), doors("/idp/authorize"))
+        assertEquals("zero direct hits during sign-in", 0, site.direct())
+        assertEquals("leaving SignInScreen must keep WebProxy rule intact", signInDoor.port, webProxy.appliedPort.value)
+        signInDoor.close()
+
+        // 2. WebAppScreen carries sign-in cookies to web app and idp, service worker fetches go
+        //    strictly through tunnel and updates v1 -> v2, and tunnel down fails both cleanly.
+        val tunnel1 = openDoor("tunnel-1")
+        tunnelState.value = TunnelController.State.Up(tunnel1.port)
+        await("WebProxy applies tunnel-1") { webProxy.appliedPort.value == tunnel1.port }
+
+        compose.runOnUiThread { showWeb = true }
+        await("WebAppScreen creates WebView") { activeWebView != null }
+        val web = activeWebView!!
+
+        // Verify security hardening on the live WebView.
+        main {
+            assertFalse(web.settings.allowFileAccess)
+            assertFalse(web.settings.allowContentAccess)
+            assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, web.settings.mixedContentMode)
+            assertFalse(web.settings.javaScriptCanOpenWindowsAutomatically)
+            assertFalse(web.settings.supportMultipleWindows())
+        }
+
+        await("page stream, socket, and lost-socket connect") {
+            number(web, "T.ticks") > 0 && number(web, "T.sockets") > 0 && number(web, "T.lostSockets") > 0
+        }
+        val firstHit = site.hits.last { it.host == "qits.localhost" && it.path == "/" }
+        assertTrue("session cookie must reach web app: ${firstHit.cookies}", "session" in firstHit.cookies)
+        val resumed = ask(web, "fetch('${site.idp}/idp/api/auth/resume', {method: 'POST', credentials: 'include'}).then((r) => r.text())")
+        assertTrue("remembered device cookie must reach idp: $resumed", "device" in resumed)
+
+        await("service worker v1 answers") { ask(web, VIA_WORKER) == "worker-1-net" }
+        assertTrue("worker requests must use tunnel-1: ${doors("/sw")}", doors("/sw").all { it == "tunnel-1" })
+        site.version = "2"
+        ask(web, "navigator.serviceWorker.getRegistration().then((r) => r.update()).then(() => 'asked')")
+        await("service worker updates to v2") { ask(web, VIA_WORKER) == "worker-2-net" }
+        assertEquals("zero direct hits through SW update", 0, site.direct())
+
+        val born = js(web, "T.born")
+        tunnelState.value = TunnelController.State.Stopped
+        tunnel1.close()
+        assertTrue("page fetch must fail while tunnel down", ask(web, "fetch('/down')").startsWith("error"))
+        assertTrue("worker fetch must fail while tunnel down", ask(web, VIA_WORKER).startsWith("error"))
+        await("reconnecting-socket enters lost state while offline") { js(web, "T.lostState") == "lost" }
+
+        // 3a. Tunnel restart: stream, regular socket, lost-state socket (via window online event),
+        //     and service worker all reconnect on the same page.
+        val ticksBeforeRestart = number(web, "T.ticks")
+        val socketsBeforeRestart = number(web, "T.sockets")
+        val lostBeforeRestart = number(web, "T.lostSockets")
+        val tunnel2 = openDoor("tunnel-2")
+        tunnelState.value = TunnelController.State.Up(tunnel2.port)
+        await("WebProxy applies tunnel-2") { webProxy.appliedPort.value == tunnel2.port }
+        await("all transports reconnect after tunnel restart") {
+            number(web, "T.ticks") > ticksBeforeRestart &&
+                number(web, "T.sockets") > socketsBeforeRestart &&
+                number(web, "T.lostSockets") > lostBeforeRestart
+        }
+        assertEquals("worker-2-net", ask(web, VIA_WORKER))
+        assertEquals("same page after tunnel restart", born, js(web, "T.born"))
+
+        // 3b. 20 s background (KEYCODE_HOME) with tunnel closed, then return on tunnel-3.
+        shell("input keyevent KEYCODE_HOME")
+        await("activity moved to background") { activity.lifecycle.currentState == Lifecycle.State.CREATED }
+        tunnelState.value = TunnelController.State.Stopped
+        tunnel2.close()
+        Thread.sleep(AWAY)
+        activity.getSystemService(ActivityManager::class.java).appTasks.first().moveToFront()
+        await("activity returned to foreground") { activity.lifecycle.currentState == Lifecycle.State.RESUMED }
+        await("reconnecting-socket is lost while tunnel still down") { js(web, "T.lostState") == "lost" }
+
+        val ticksBeforeResume = number(web, "T.ticks")
+        val socketsBeforeResume = number(web, "T.sockets")
+        val lostBeforeResume = number(web, "T.lostSockets")
+        val tunnel3 = openDoor("tunnel-3")
+        tunnelState.value = TunnelController.State.Up(tunnel3.port)
+        await("WebProxy applies tunnel-3") { webProxy.appliedPort.value == tunnel3.port }
+        await("all transports reconnect after 20s background") {
+            number(web, "T.ticks") > ticksBeforeResume &&
+                number(web, "T.sockets") > socketsBeforeResume &&
+                number(web, "T.lostSockets") > lostBeforeResume
+        }
+        assertEquals("worker-2-net", ask(web, VIA_WORKER))
+        assertEquals("same page after 20s background", born, js(web, "T.born"))
+        assertEquals("zero direct hits across restart and background", 0, site.direct())
+
+        // 4. Hardening & routing check: dangerous schemes blocked by WebAddress and live WebViewClient.
+        assertEquals(NavigationAction.IN_APP, WebAddress.classify("https://qits.localhost/projects/demo", "localhost"))
+        assertEquals(NavigationAction.EXTERNAL_BROWSER, WebAddress.classify("https://example.com/", "localhost"))
+        assertEquals(NavigationAction.BLOCK, WebAddress.classify("intent://scan/#Intent;scheme=qits;end", "localhost"))
+        assertEquals(NavigationAction.BLOCK, WebAddress.classify("file:///etc/hosts", "localhost"))
+        assertEquals(NavigationAction.BLOCK, WebAddress.classify("content://settings/system", "localhost"))
+        for (blocked in listOf("intent://scan/#Intent;scheme=qits;end", "file:///etc/hosts", "content://settings/system")) {
+            js(web, "(() => { const a = document.createElement('a'); a.href = '$blocked'; document.body.appendChild(a); a.click(); a.remove(); return 'clicked'; })()")
+        }
+        Thread.sleep(300)
+        assertEquals("blocked schemes must not leave current page", born, js(web, "T.born"))
+        assertEquals(site.web, js(web, "location.origin"))
+
+        // 5. Control check: clearing ProxyController causes BOTH page and service worker requests
+        //    to leak to direct, proving this test detects proxy bypasses.
+        val beforeDirect = site.direct()
+        val clearLatch = CountDownLatch(1)
+        main { ProxyController.getInstance().clearProxyOverride(Runnable::run) { clearLatch.countDown() } }
+        assertTrue(clearLatch.await(WAIT, TimeUnit.MILLISECONDS))
+        assertEquals("net", ask(web, "fetch('/cleared').then((r) => r.text())"))
+        assertEquals("worker-2-net", ask(web, VIA_WORKER))
+        assertTrue("control check: page fetch must hit direct", site.hits.any { it.door == WebAppTestSite.DIRECT && it.path == "/cleared" })
+        assertTrue("control check: SW fetch must hit direct", site.hits.any { it.door == WebAppTestSite.DIRECT && it.path.startsWith("/sw-net") })
+        assertTrue("control check: direct count must increase", site.direct() > beforeDirect)
+
+        val restoreLatch = CountDownLatch(1)
+        webProxy.reapply(tunnel3.port) { restoreLatch.countDown() }
+        assertTrue("WebProxy restores cleanly after control check", restoreLatch.await(WAIT, TimeUnit.MILLISECONDS))
+
+        // 6. Offline sign-out wipe: WebSession with tunnel DOWN deletes cookies, localStorage,
+        //    caches, and service workers without making any HTTP request or hanging.
+        tunnelState.value = TunnelController.State.Stopped
+        tunnel3.close()
+        val logoutHitsBefore = site.hits.count { it.path == "/idp/api/auth/logout" }
+        webSession.clear()
+        runBlocking { withTimeout(10.seconds) { webSession.awaitClear() } }
+
+        assertNull("WebSession must destroy active WebView", activeWebView)
+        assertEquals("offline wipe must skip server logout", logoutHitsBefore, site.hits.count { it.path == "/idp/api/auth/logout" })
+        assertFalse("pendingClear must clear after wipe", pendingStore.pending)
+
+        compose.runOnUiThread { showWeb = false }
+        compose.waitForIdle()
+
+        val tunnel4 = openDoor("tunnel-4")
+        tunnelState.value = TunnelController.State.Up(tunnel4.port)
+        await("WebProxy applies tunnel-4") { webProxy.appliedPort.value == tunnel4.port }
+        val verifyWeb = openFresh("${site.web}/empty")
+        await("empty verification page loads") { js(verifyWeb, "window.T ? 'yes' : ''") == "yes" }
+        val left = ask(
+            verifyWeb,
+            "Promise.all([navigator.serviceWorker.getRegistrations(), caches.keys()])" +
+                ".then(([r, c]) => 'workers ' + r.length + ' caches ' + c.length + ' stored ' + localStorage.length)",
+        )
+        assertEquals("nothing may remain after offline sign-out wipe", "workers 0 caches 0 stored 0", left)
+        val remainingCookies = site.hits.last { it.path == "/empty" }.cookies
+        assertTrue("no cookies may remain after offline sign-out wipe: $remainingCookies", remainingCookies.isEmpty())
+        tunnel4.close()
+    }
+
+    private fun openDoor(name: String): WebAppTestSite.Door = site.Door(name).also { doorsToClose += it }
+
+    private fun doors(path: String): Set<String> = site.hits.filter { it.path.startsWith(path) }.map { it.door }.toSet()
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openFresh(url: String): WebView {
+        lateinit var created: WebView
+        main {
+            created = WebView(activity).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                webViewClient = WebViewClient()
+                activity.addContentView(
+                    this,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                )
+                loadUrl(url)
+            }
+            inspectWeb = created
+        }
+        return created
+    }
+
+    private fun wipeAllWebData() {
+        val done = CountDownLatch(2)
+        main {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+                WebStorageCompat.deleteBrowsingData(WebStorage.getInstance()) { done.countDown() }
+            } else {
+                WebStorage.getInstance().deleteAllData()
+                done.countDown()
+            }
+            CookieManager.getInstance().removeAllCookies {
+                CookieManager.getInstance().flush()
+                done.countDown()
+            }
+        }
+        done.await(WAIT, TimeUnit.MILLISECONDS)
+    }
+
+    private fun ask(web: WebView, promise: String): String {
+        val name = "a${SystemClock.elapsedRealtimeNanos()}"
+        js(web, "($promise).then((v) => { T.a.$name = String(v); }, (e) => { T.a.$name = 'error: ' + e; }), ''")
+        var answer = ""
+        await("answer to $promise") { js(web, "T.a.$name || ''").also { answer = it }.isNotEmpty() }
+        return answer
+    }
+
+    private fun number(web: WebView, script: String): Int = js(web, "String($script)").toIntOrNull() ?: 0
+
+    private fun js(web: WebView, script: String): String {
+        var value = ""
+        val answered = CountDownLatch(1)
+        main {
+            web.evaluateJavascript(script) {
+                value = it.orEmpty().removeSurrounding("\"").takeIf { text -> text != "null" }.orEmpty()
+                answered.countDown()
+            }
+        }
+        assertTrue("page did not answer to $script", answered.await(WAIT, TimeUnit.MILLISECONDS))
+        return value
+    }
+
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+
+    private fun shell(command: String) =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+
+    private fun await(what: String, met: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + WAIT
+        while (!met()) {
+            assertTrue("not within $WAIT ms: $what", SystemClock.elapsedRealtime() < deadline)
+            Thread.sleep(100)
+        }
+    }
+
+    private companion object {
+        const val WAIT = 20_000L
+        const val AWAY = 20_000L
+        const val PREFS_NAME = "web_session_test"
+        const val VIA_WORKER = "fetch('/from-sw').then((r) => r.text())"
+    }
+}

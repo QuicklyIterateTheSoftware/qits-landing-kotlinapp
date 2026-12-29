@@ -2,8 +2,9 @@
 
 The qits Android app (epic qits-2397): Kotlin, Jetpack Compose with Material 3, one Gradle module
 `app`. Until the phone is enrolled it shows the enrollment form, then sign-in; once a person is
-signed in it has three tabs: **Work** (the open work by status, an item with its thread, and commenting),
-**Release requests** (the open ones, and approving one) and **Phone** (the
+signed in it has four tabs: **Work** (the open work by status, an item with its thread, and commenting),
+**Release requests** (the open ones, and approving one), **Web** (the web landing app in a proxied
+in-app WebView when the device supports `PROXY_OVERRIDE`) and **Phone** (the
 version, the tunnel's state, the self-update and sign-out).
 
 ## The tunnel, bound to focus
@@ -82,12 +83,16 @@ an invited person was sent.
 After enrollment, with no session, the home pane shows "Sign in" (epic qits-2397, "Sign-in and
 enrollment", steps 4-5; the idp side is qits-4184).
 
-- **The WebView, through the tunnel.** `SignInScreen` sets `androidx.webkit.ProxyController
-  .setProxyOverride` (feature `PROXY_OVERRIDE`) to `127.0.0.1:<proxyPort>`, and only once that is
-  applied opens the authorize URL; a new port (the tunnel restarted) sets it again, and leaving the
-  screen clears it. While the tunnel is down the page stays, hidden, and the proxy stays set: the
-  register page shows a new password once, and the person may be putting it into another app. A Custom Tab cannot be used: it is the system browser, which does not see an
-  in-app tunnel. A WebView without `PROXY_OVERRIDE` says so and never loads the idp directly.
+- **The WebView, through the tunnel.** `web/WebProxy.kt` is the single process-wide owner of
+  `androidx.webkit.ProxyController` (`PROXY_OVERRIDE`). Whenever `TunnelController.state` enters
+  `Up(proxyPort)`, it sets `127.0.0.1:<proxyPort>` with implicit bypass rules removed and never
+  calls `clearProxyOverride` or `addDirect`: while the tunnel is down, the previous (closed) proxy
+  rule stays in force until replaced by the next `Up` port. Neither `SignInScreen` nor `WebAppScreen`
+  creates a `WebView` or loads a URL until `webProxy.supported && appliedPort == tunnel.proxyPort`.
+  While the tunnel is down the sign-in page stays, hidden, because the register page shows a new
+  password once and the person may be putting it into another app. A Custom Tab cannot be used: it
+  is the system browser, which does not see an in-app tunnel. A WebView without `PROXY_OVERRIDE`
+  says so and never loads the idp directly.
 - **The request** (`auth/Pkce.kt`): `GET https://idp.qits.<domain>/idp/authorize?client_id=qits-android
   &response_type=code&redirect_uri=http://127.0.0.1/qits-android/callback&code_challenge=<S256>
   &code_challenge_method=S256&peer_id=<enrolled peerId>&state=<random>`. The verifier and the state
@@ -223,6 +228,27 @@ one that names no project gives way to the first project.
   that fold, to someone `approval-eligibility` names, and asks once more before it sends the fold's
   `mergedSha`. A request that moved to another fold in the meantime is refused by qits-release (409);
   the app then reads the new one and approves nothing by itself. Declining stays in the web app.
+- **Web** (qits-5870) opens `https://qits.<domain>/` in a hardened in-app `WebView` (`ui/WebAppScreen.kt`)
+  sharing the cookies the sign-in WebView received from the idp, with "Open in the web app" deep links
+  from native work items (`/projects/<slug>/work/detail/<qualifiedId>`) and release requests
+  (`/projects/<slug>/releases/requests/<qualifiedId>`). The tab is lazily created on first visit and
+  kept alive above the tab switch while signed in; the bottom navigation bar hides while the soft
+  keyboard is visible, and `EdgeSilentScreen` covers it when the edge is silent. All navigation is
+  classified by `web/WebAddress.kt`: HTTPS URLs on `<domain>` and its subdomains stay in-app (and
+  nothing for platform names goes around the tunnel), other HTTP/HTTPS URLs hand off to an external
+  browser (external names load directly outside the tunnel), and non-HTTP(S) schemes (`intent:`,
+  `file:`, `content:`, `javascript:`, `blob:`, `data:`) are blocked. `WebAppScreen` calls
+  `setNetworkAvailable(false)` when the tunnel stops and `setNetworkAvailable(true)` once the new
+  proxy port is active, so reconnecting WebSockets wake immediately after a restart or background
+  return.
+- **Web session teardown** (`web/WebSession.kt`) runs on every exit from signed-in state (user sign-out,
+  `invalid_grant` expiry, `enroller.revoked()`, `enroller.forget()`, `onOtherPeer()`). It persists
+  `pending_clear` in `SharedPreferences("web_session")` (leaving `noBackupFilesDir` untouched) so a
+  process kill mid-wipe retries on next launch, and `QitsApp.beginSignIn` awaits `webSession.awaitClear()`
+  before opening sign-in. When the tunnel is up and cookies exist, it attempts a best-effort
+  `POST https://idp.qits.<domain>/idp/api/auth/logout` (3 s timeout, with `Cookie` and `Origin`
+  headers); regardless of connectivity or server errors, it always destroys any live `WebView` and
+  wipes all WebView browsing data (storage, caches, service workers) and cookies.
 
 ## Checks on a device
 
@@ -355,6 +381,13 @@ stand-ins for the idp (`FakeIdp`), the tunnel core and the WebView.
 against `FakeEstate` (`app/src/sharedTest`, which the JVM's `PanesTest` uses too): the app's own
 client with its tunnel controller, but a fake tunnel core whose proxy (`ConnectProxy`) leads every
 host to a MockWebServer. It never brings up a tunnel or reaches a real service.
+
+`WebAppOnDeviceTest` (qits-5870) exercises `WebProxy`, `SignInScreen`, `WebAppScreen`, `WebSession`
+and `WebAddress` on a real Android WebView over `WebAppTestSite` (`http://*.localhost`, enabled
+only in the debug build's `debug_network_security.xml`): sign-in cookie sharing, service worker
+proxying and updates, tunnel restart and 20 s background reconnection (including `window` `online`
+recovery for `reconnecting-socket`), a proxy-clear control check, scheme-blocking/hardening, and
+offline sign-out wipe.
 
 **The self-update** has a release step of its own, `self-update test` in
 `.config/qits/release-steps.yml`, because replacing the app kills the test's process. On an emulator it

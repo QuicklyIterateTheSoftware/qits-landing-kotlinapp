@@ -60,7 +60,13 @@
     <string name="updated_dismiss">OK</string>
     <string name="tab_work">Work</string>
     <string name="tab_releases">Release requests</string>
+    <string name="tab_web">Web</string>
     <string name="tab_phone">Phone</string>
+    <string name="open_in_web">Open in the web app</string>
+    <string name="web_waiting_for_tunnel">Waiting for the tunnel…</string>
+    <string name="web_no_proxy">This phone\'s WebView cannot send the web app through the tunnel. Update Android System WebView and try again.</string>
+    <string name="web_download_unsupported">Downloads are not supported in this version of the app.</string>
+    <string name="dismiss">Dismiss</string>
     <string name="back">Back</string>
     <string name="cancel">Cancel</string>
     <string name="retry">Try again</string>

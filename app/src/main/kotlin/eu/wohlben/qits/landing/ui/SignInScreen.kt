@@ -1,9 +1,9 @@
 package eu.wohlben.qits.landing.ui
 
-import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -22,7 +22,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,24 +34,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.webkit.ProxyConfig
-import androidx.webkit.ProxyController
-import androidx.webkit.WebViewFeature
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.auth.Callback
+import eu.wohlben.qits.landing.web.HardenedWebChromeClient
+import eu.wohlben.qits.landing.web.WebProxy
+import eu.wohlben.qits.landing.web.WebSecurity
 import java.io.ByteArrayInputStream
 
 /**
- * The sign-in, in an in-app WebView whose every request goes through the tunnel
- * (`ProxyController.setProxyOverride` to 127.0.0.1:[proxyPort]): a Custom Tab is the system
- * browser, which cannot see an in-app tunnel. It opens [url]; every URL the WebView is
- * about to load goes to [onNavigation] first, and the redirect to the loopback callback is never
- * loaded. [onPageFailed] hears of a page that did not load. While [exchanging] the code, it shows progress over the page.
+ * The sign-in, in an in-app WebView routed through the process-wide [webProxy]: a Custom Tab is
+ * the system browser, which cannot see an in-app tunnel. It opens [url] only once
+ * `webProxy.supported && webProxy.appliedPort == proxyPort`; every URL the WebView is about to
+ * load goes to [onNavigation] first, and the redirect to the loopback callback is never loaded.
+ * [onPageFailed] hears of a page that did not load. While [exchanging] the code, it shows progress
+ * over the page.
  */
 @Composable
 fun SignInScreen(
     url: String,
     proxyPort: Int?,
+    webProxy: WebProxy,
     exchanging: Boolean,
     onNavigation: (String) -> Boolean,
     onPageFailed: (status: Int?) -> Unit,
@@ -62,9 +65,16 @@ fun SignInScreen(
     Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when {
-                !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ->
+                !webProxy.supported ->
                     Notice(stringResource(R.string.sign_in_no_proxy), onCancel)
-                else -> ProxiedWebView(url, proxyPort, onNavigation = { navigation(it) }, onPageFailed = { pageFailed(it) }, onCancel)
+                else -> ProxiedWebView(
+                    url = url,
+                    proxyPort = proxyPort,
+                    webProxy = webProxy,
+                    onNavigation = { navigation(it) },
+                    onPageFailed = { pageFailed(it) },
+                    onCancel = onCancel,
+                )
             }
             if (exchanging) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
@@ -87,51 +97,45 @@ private fun Notice(text: String, onCancel: () -> Unit, busy: Boolean = false) {
 }
 
 /**
- * Sets the process-wide WebView proxy to the tunnel's port, and only then loads [url]. While the tunnel
- * is down ([proxyPort] is null: the person looked at another app) the page stays, under a notice: the
- * register page shows a password only once, and the person may be putting it into their password manager.
- * The proxy setting stays too, so nothing goes around the tunnel; the tunnel's next port replaces it, and
- * only a page that did not load is loaded again. Cleared when the screen goes.
+ * Waits for [webProxy] to apply [proxyPort] before creating the WebView or loading [url]. While
+ * the tunnel is down ([proxyPort] is null: the person looked at another app) the page stays, under
+ * a notice: the register page shows a password only once, and the person may be putting it into
+ * their password manager. [webProxy] keeps the previous rule in force and never clears it; once
+ * the tunnel's next port is applied, only a page that did not load is loaded again.
  */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun ProxiedWebView(
     url: String,
     proxyPort: Int?,
+    webProxy: WebProxy,
     onNavigation: (String) -> Boolean,
     onPageFailed: (status: Int?) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var proxied by remember { mutableStateOf<Int?>(null) }
+    val appliedPort by webProxy.appliedPort.collectAsState()
+    val proxyReady = proxyPort != null && appliedPort == proxyPort
+    var created by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf<WebView?>(null) }
-    val client = remember { CallbackClient(onNavigation, onPageFailed) }
-    val main = remember { Handler(Looper.getMainLooper()) }
-    DisposableEffect(proxyPort) {
-        if (proxyPort != null) {
-            val config = ProxyConfig.Builder()
-                .addProxyRule("127.0.0.1:$proxyPort")
-                .build()
-            ProxyController.getInstance().setProxyOverride(config, main::post) {
-                proxied = proxyPort
-                if (client.failed) {
-                    client.failed = false
-                    page?.reload()
-                }
+    val client = remember(onCancel) { CallbackClient(onNavigation, onPageFailed, onRendererGone = { page?.destroy(); page = null; onCancel() }) }
+
+    LaunchedEffect(proxyReady) {
+        if (proxyReady) {
+            created = true
+            if (client.failed) {
+                client.failed = false
+                page?.reload()
             }
         }
-        onDispose {}
     }
-    DisposableEffect(Unit) {
-        onDispose { ProxyController.getInstance().clearProxyOverride(main::post) {} }
-    }
-    if (proxied != null) {
+
+    if (created) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
                 WebView(context).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
+                    WebSecurity.harden(this)
                     webViewClient = client
+                    webChromeClient = HardenedWebChromeClient()
                     loadUrl(url)
                     page = this
                 }
@@ -142,7 +146,7 @@ private fun ProxiedWebView(
             },
         )
     }
-    if (proxyPort == null || proxied != proxyPort) {
+    if (!proxyReady) {
         Surface(modifier = Modifier.fillMaxSize()) {
             Notice(stringResource(R.string.sign_in_waiting_for_tunnel), onCancel, busy = true)
         }
@@ -157,6 +161,7 @@ private fun ProxiedWebView(
 private class CallbackClient(
     private val onNavigation: (String) -> Boolean,
     private val onPageFailed: (status: Int?) -> Unit,
+    private val onRendererGone: () -> Unit,
 ) : WebViewClient() {
     private val main = Handler(Looper.getMainLooper())
 
@@ -188,5 +193,10 @@ private class CallbackClient(
             view.stopLoading()
             onNavigation(url)
         }
+    }
+
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        onRendererGone()
+        return true
     }
 }

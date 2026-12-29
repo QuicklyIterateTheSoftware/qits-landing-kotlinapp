@@ -40,6 +40,10 @@ import eu.wohlben.qits.landing.update.StoredKnownVersion
 import eu.wohlben.qits.landing.update.SystemApkInstaller
 import eu.wohlben.qits.landing.update.UpdateChecker
 import eu.wohlben.qits.landing.update.UpdatedNotice
+import eu.wohlben.qits.landing.web.StoredPendingClear
+import eu.wohlben.qits.landing.web.WebAddress
+import eu.wohlben.qits.landing.web.WebProxy
+import eu.wohlben.qits.landing.web.WebSession
 import eu.wohlben.qits.landing.work.WorkClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +59,9 @@ import java.io.File
  */
 open class QitsApp : Application() {
     protected open val info: AppInfo get() = AppInfo.current
+
+    /** The estate domain this app targets. */
+    val domain: String get() = info.domain
 
     /** Where the enrollment and the session are kept: private to the app, in no backup. */
     protected open val privateFiles: File get() = noBackupFilesDir
@@ -88,13 +95,23 @@ open class QitsApp : Application() {
 
     /**
      * Opens the idp's page: to register with the invitation the phone joined with, or to sign in.
-     * Off the main thread: it opens the sealed token.
+     * Off the main thread: waits for any pending web-session wipe before opening the WebView, then
+     * opens the sealed token.
      */
     fun beginSignIn(register: Boolean) {
         scope.launch {
+            webSession.awaitClear()
             enrollment.load()?.let { signIn.begin(it.peerId, if (register) it.invitation else null) }
         }
     }
+
+    /** Single process-wide owner of WebView's proxy override, tracking [tunnel]'s active port. */
+    lateinit var webProxy: WebProxy
+        private set
+
+    /** Tears down the WebView's browser session on every sign-out or unenrollment (online or offline). */
+    lateinit var webSession: WebSession
+        private set
 
     /** The proxied WebView sign-in with client `qits-android`, bound to the enrolled peer. */
     lateinit var signIn: SignIn
@@ -155,6 +172,15 @@ open class QitsApp : Application() {
         edge = EdgeWatch(tunnel)
         val calls = CallsUnderWay()
         http = TunnelHttp.client(tunnel, baseClient()).newBuilder().addInterceptor(edge).eventListener(calls).build()
+        webProxy = WebProxy(tunnel.state, scope, log = log)
+        webSession = WebSession(
+            logoutUrl = WebAddress.logoutUrl(info.domain),
+            http = http,
+            isTunnelUp = { tunnel.state.value is TunnelController.State.Up },
+            pendingStore = StoredPendingClear(getSharedPreferences("web_session", MODE_PRIVATE)),
+            scope = scope,
+            log = log,
+        )
         session = AuthSession(
             tokens = TokenClient(http, AndroidClient.tokenUrl(info.domain)),
             store = SessionStore(File(privateFiles, "session.json"), AndroidKeystoreWrapper(SESSION_KEY_ALIAS), log = log),
@@ -174,11 +200,13 @@ open class QitsApp : Application() {
             },
             onOtherPeer = {
                 signIn.cancel()
+                webSession.clear()
                 session.signOut()
             },
             wifi = { wifiNetworks(this) },
             onUnenrolled = {
                 signIn.cancel()
+                webSession.clear()
                 session.signOut()
                 edge.reset()
                 tunnel.credentialsChanged()
@@ -189,7 +217,10 @@ open class QitsApp : Application() {
             enroller.restore()
             session.restore()
             // A session without its peer is bound to a peer that is gone: drop it.
-            if (!enrollment.isEnrolled && session.isSignedIn) session.signOut()
+            if (!enrollment.isEnrolled && session.isSignedIn) {
+                webSession.clear()
+                session.signOut()
+            }
         }
         val ways = TunnelWays(tunnel, session, edge, calls) { if (session.isSignedIn) panes.loadProjects() }
         val move = NodesMove(
@@ -222,9 +253,14 @@ open class QitsApp : Application() {
         )
         // The next session may be another person's: nothing read in this one stays.
         scope.launch {
-            session.state.collect {
-                if (it is SessionState.SignedOut) panes.clear()
-                if (it == SessionState.SignedIn) enroller.registered()
+            var wasSignedIn = false
+            session.state.collect { state ->
+                if (state is SessionState.SignedOut) {
+                    panes.clear()
+                    if (wasSignedIn) webSession.clear()
+                }
+                wasSignedIn = state == SessionState.SignedIn
+                if (state == SessionState.SignedIn) enroller.registered()
             }
         }
         // Nor while the edge is silent: the phone may have been removed.

@@ -78,13 +78,19 @@ fun Quiet(text: String, modifier: Modifier = Modifier) {
     Text(text = text, modifier = modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** A detail's head: Back, the item's id and its title. */
+/** A detail's head: Back, the item's id, an optional "Open in the web app" action, and its title. */
 @Composable
-fun DetailHead(id: String, title: String?, onBack: () -> Unit) {
+fun DetailHead(id: String, title: String?, onBack: () -> Unit, onOpenInWeb: (() -> Unit)? = null) {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
-            Quiet(id)
+            Quiet(id, modifier = Modifier.weight(1f))
+            onOpenInWeb?.let { open ->
+                TextButton(onClick = open) { Text(stringResource(R.string.open_in_web)) }
+            }
         }
         title?.let { Text(text = it, style = MaterialTheme.typography.titleLarge) }
     }

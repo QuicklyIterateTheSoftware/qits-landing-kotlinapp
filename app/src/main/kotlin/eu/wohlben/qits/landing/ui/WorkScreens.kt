@@ -106,13 +106,13 @@ private fun WorkLine(row: WorkRow, onOpen: (String) -> Unit) {
 
 /** One work item: its texts, what it needs, its thread, and a box to comment. */
 @Composable
-fun WorkItemScreen(panes: Panes, qualifiedId: String, onBack: () -> Unit) {
+fun WorkItemScreen(panes: Panes, qualifiedId: String, onBack: () -> Unit, onOpenInWeb: (() -> Unit)? = null) {
     val loaded by panes.item.collectAsState()
     val commenting by panes.commenting.collectAsState()
     // What is loaded may still be the item opened before, for one frame.
     val shown = loaded.takeIf { it.value == null || it.value?.item?.qualifiedId == qualifiedId } ?: loaded.copy(value = null, loading = true)
     Column(modifier = Modifier.fillMaxSize()) {
-        DetailHead(qualifiedId, shown.value?.item?.title, onBack)
+        DetailHead(qualifiedId, shown.value?.item?.title, onBack, onOpenInWeb)
         LoadedPane(shown, onRetry = panes::refreshItem) { detail ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
