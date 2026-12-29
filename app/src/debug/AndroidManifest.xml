@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TRIAL of qits-5870, never to be released: lets the trial's pages be plain http on *.localhost. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application android:networkSecurityConfig="@xml/trial_network_security" />
+
+</manifest>
