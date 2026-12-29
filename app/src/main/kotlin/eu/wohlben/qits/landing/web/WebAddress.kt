@@ -27,26 +27,22 @@ object WebAddress {
             .build()
             .toString()
 
-    /** Deep link to a work item: `https://qits.<domain>/projects/<slug>/work/detail/<qualifiedId>`. */
-    fun workItem(domain: String, slug: String, qualifiedId: String): String =
+    /** Deep link to a work item: `https://qits.<domain>/work/detail/<qualifiedId>`. */
+    fun workItem(domain: String, qualifiedId: String): String =
         HttpUrl.Builder()
             .scheme("https")
             .host("qits.${normalizeDomain(domain)}")
-            .addPathSegment("projects")
-            .addPathSegment(slug)
             .addPathSegment("work")
             .addPathSegment("detail")
             .addPathSegment(qualifiedId)
             .build()
             .toString()
 
-    /** Deep link to a release request: `https://qits.<domain>/projects/<slug>/releases/requests/<qualifiedId>`. */
-    fun releaseRequest(domain: String, slug: String, qualifiedId: String): String =
+    /** Deep link to a release request: `https://qits.<domain>/releases/requests/<qualifiedId>`. */
+    fun releaseRequest(domain: String, qualifiedId: String): String =
         HttpUrl.Builder()
             .scheme("https")
             .host("qits.${normalizeDomain(domain)}")
-            .addPathSegment("projects")
-            .addPathSegment(slug)
             .addPathSegment("releases")
             .addPathSegment("requests")
             .addPathSegment(qualifiedId)

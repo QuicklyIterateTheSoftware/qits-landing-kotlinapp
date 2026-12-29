@@ -205,7 +205,7 @@ fun PanesScreen(
                                         qualifiedId = item,
                                         onBack = { openItem = null },
                                         onOpenInWeb = openInWeb?.let { open ->
-                                            { open(WebAddress.workItem(webDomain, project.slug, item)) }
+                                            { open(WebAddress.workItem(webDomain, item)) }
                                         },
                                     )
                                 }
@@ -229,7 +229,7 @@ fun PanesScreen(
                                     key = key,
                                     onBack = { openRequest = null },
                                     onOpenInWeb = openInWeb?.let { open ->
-                                        { open(WebAddress.releaseRequest(webDomain, project.slug, request)) }
+                                        { open(WebAddress.releaseRequest(webDomain, request)) }
                                     },
                                 )
                             }

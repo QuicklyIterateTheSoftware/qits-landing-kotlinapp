@@ -15,12 +15,12 @@ class WebAddressTest {
         assertEquals("https://qits.example.test/", WebAddress.landingRoot(domain))
         assertEquals("https://qits.example.test/", WebAddress.landingRoot("  EXAMPLE.TEST. "))
         assertEquals(
-            "https://qits.example.test/projects/qits/work/detail/qits-5870",
-            WebAddress.workItem(domain, "qits", "qits-5870"),
+            "https://qits.example.test/work/detail/qits-5870",
+            WebAddress.workItem(domain, "qits-5870"),
         )
         assertEquals(
-            "https://qits.example.test/projects/qits/releases/requests/qits-rr-42",
-            WebAddress.releaseRequest(domain, "qits", "qits-rr-42"),
+            "https://qits.example.test/releases/requests/qits-rr-42",
+            WebAddress.releaseRequest(domain, "qits-rr-42"),
         )
         assertEquals(
             "https://idp.qits.example.test/idp/api/auth/logout",
@@ -28,12 +28,12 @@ class WebAddressTest {
         )
         // Path segments with slashes or query/fragment characters are percent-encoded.
         assertEquals(
-            "https://qits.example.test/projects/a%2Fb/work/detail/id%3Fx=1%23frag",
-            WebAddress.workItem(domain, "a/b", "id?x=1#frag"),
+            "https://qits.example.test/work/detail/id%3Fx=1%23frag",
+            WebAddress.workItem(domain, "id?x=1#frag"),
         )
         assertEquals(
-            "https://qits.example.test/projects/a%20b/releases/requests/rr%2F1",
-            WebAddress.releaseRequest(domain, "a b", "rr/1"),
+            "https://qits.example.test/releases/requests/rr%2F1",
+            WebAddress.releaseRequest(domain, "rr/1"),
         )
     }
 

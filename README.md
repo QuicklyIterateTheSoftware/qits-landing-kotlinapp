@@ -230,8 +230,8 @@ one that names no project gives way to the first project.
   the app then reads the new one and approves nothing by itself. Declining stays in the web app.
 - **Web** (qits-5870) opens `https://qits.<domain>/` in a hardened in-app `WebView` (`ui/WebAppScreen.kt`)
   sharing the cookies the sign-in WebView received from the idp, with "Open in the web app" deep links
-  from native work items (`/projects/<slug>/work/detail/<qualifiedId>`) and release requests
-  (`/projects/<slug>/releases/requests/<qualifiedId>`). The tab is lazily created on first visit and
+  from native work items (`/work/detail/<qualifiedId>`) and release requests
+  (`/releases/requests/<qualifiedId>`). The tab is lazily created on first visit and
   kept alive above the tab switch while signed in; the bottom navigation bar hides while the soft
   keyboard is visible, and `EdgeSilentScreen` covers it when the edge is silent. All navigation is
   classified by `web/WebAddress.kt`: HTTPS URLs on `<domain>` and its subdomains stay in-app (and
