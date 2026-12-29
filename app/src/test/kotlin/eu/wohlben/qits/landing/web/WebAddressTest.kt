@@ -1,5 +1,6 @@
 package eu.wohlben.qits.landing.web
 
+import java.net.URI
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -96,5 +97,43 @@ class WebAddressTest {
             assertEquals(NavigationAction.BLOCK, WebAddress.classify(url, domain), "Expected BLOCK for $url")
             assertFalse(WebAddress.isInDomain(url, domain), "Expected !isInDomain for $url")
         }
+    }
+
+    @Test
+    fun `file chooser URI filter keeps only content scheme for single and multi-select`() {
+        val singleContent = listOf(URI("content://com.android.providers.downloads/document/42"))
+        assertEquals(singleContent, WebAddress.filterFileChooserUris(singleContent) { it.scheme })
+
+        val multiContent = listOf(
+            URI("content://com.android.providers.media.documents/document/image:1"),
+            URI("CONTENT://com.android.providers.downloads/document/2"),
+        )
+        assertEquals(multiContent, WebAddress.filterFileChooserUris(multiContent) { it.scheme })
+
+        val mixed = listOf(
+            URI("file:///data/user/0/eu.wohlben.qits.landing/no_backup/enrollment.json"),
+            URI("content://com.android.providers.downloads/document/10"),
+            URI("FILE:///etc/hosts"),
+            URI("https://example.com/report.pdf"),
+            URI("CONTENT://com.android.providers.media.documents/document/20"),
+            URI("intent://scan/#Intent;scheme=qits;end"),
+            URI("javascript:alert(1)"),
+            URI("/relative/private/file.json"),
+        )
+        assertEquals(
+            listOf(
+                URI("content://com.android.providers.downloads/document/10"),
+                URI("CONTENT://com.android.providers.media.documents/document/20"),
+            ),
+            WebAddress.filterFileChooserUris(mixed) { it.scheme },
+        )
+
+        val rejectedOnly = listOf(
+            URI("file:///data/user/0/eu.wohlben.qits.landing/no_backup/session.json"),
+            URI("http://example.com/file.txt"),
+            URI("data:text/plain,hello"),
+            URI("/no/scheme/path"),
+        )
+        assertEquals(emptyList<URI>(), WebAddress.filterFileChooserUris(rejectedOnly) { it.scheme })
     }
 }

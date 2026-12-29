@@ -1,8 +1,11 @@
 package eu.wohlben.qits.landing
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.ActivityManager
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.ViewGroup
@@ -16,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.ProxyController
@@ -26,6 +30,7 @@ import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.ui.QitsTheme
 import eu.wohlben.qits.landing.ui.SignInScreen
 import eu.wohlben.qits.landing.ui.WebAppScreen
+import eu.wohlben.qits.landing.ui.extractFileChooserUris
 import eu.wohlben.qits.landing.web.NavigationAction
 import eu.wohlben.qits.landing.web.StoredPendingClear
 import eu.wohlben.qits.landing.web.WebAddress
@@ -164,7 +169,8 @@ class WebAppOnDeviceTest {
         await("WebProxy applies tunnel-1") { webProxy.appliedPort.value == tunnel1.port }
 
         compose.runOnUiThread { showWeb = true }
-        await("WebAppScreen creates WebView") { activeWebView != null }
+        compose.waitUntil(WAIT) { activeWebView != null }
+        compose.waitForIdle()
         val web = activeWebView!!
 
         // Verify security hardening on the live WebView.
@@ -297,6 +303,32 @@ class WebAppOnDeviceTest {
         val remainingCookies = site.hits.last { it.path == "/empty" }.cookies
         assertTrue("no cookies may remain after offline sign-out wipe: $remainingCookies", remainingCookies.isEmpty())
         tunnel4.close()
+    }
+
+    @Test
+    fun extractFileChooserUrisAcceptsOnlyContentScheme() {
+        val contentOne = "content://com.android.providers.downloads/document/1".toUri()
+        val contentUpper = "CONTENT://com.android.providers.media.documents/document/image:2".toUri()
+        val privateFile = "file:///data/user/0/eu.wohlben.qits.landing/no_backup/enrollment.json".toUri()
+
+        val singleContent = Intent().setData(contentOne)
+        assertEquals(listOf(contentOne), extractFileChooserUris(Activity.RESULT_OK, singleContent)?.toList())
+
+        val singleFile = Intent().setData(privateFile)
+        assertNull(extractFileChooserUris(Activity.RESULT_OK, singleFile))
+
+        val mixedClip = ClipData.newUri(activity.contentResolver, "files", contentOne).apply {
+            addItem(ClipData.Item(privateFile))
+            addItem(ClipData.Item(contentUpper))
+        }
+        val multiMixed = Intent().apply { clipData = mixedClip }
+        assertEquals(listOf(contentOne, contentUpper), extractFileChooserUris(Activity.RESULT_OK, multiMixed)?.toList())
+
+        val fileOnlyClip = ClipData.newUri(activity.contentResolver, "files", privateFile)
+        val multiFileOnly = Intent().apply { clipData = fileOnlyClip }
+        assertNull(extractFileChooserUris(Activity.RESULT_OK, multiFileOnly))
+
+        assertNull(extractFileChooserUris(Activity.RESULT_CANCELED, singleContent))
     }
 
     private fun openDoor(name: String): WebAppTestSite.Door = site.Door(name).also { doorsToClose += it }

@@ -31,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -54,8 +53,13 @@ import eu.wohlben.qits.landing.web.WebAddress
 import eu.wohlben.qits.landing.web.WebProxy
 import eu.wohlben.qits.landing.web.WebSecurity
 import eu.wohlben.qits.landing.web.WebSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
 /**
  * The web landing app inside a hardened in-app [WebView] routed through [webProxy] (qits-5870).
@@ -105,7 +109,6 @@ fun WebAppScreen(
     val latestOnBackToNative by rememberUpdatedState(onBackToNative)
     val latestOnWebViewChanged by rememberUpdatedState(onWebViewChanged)
 
-    var containerReady by remember { mutableStateOf(false) }
     var recreateCount by remember { mutableIntStateOf(0) }
     var downloadUnsupported by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
@@ -142,7 +145,10 @@ fun WebAppScreen(
     }
 
     DisposableEffect(webSession) {
-        val unregister = webSession?.registerWebView { destroyCurrentWebView() }
+        val unregister = webSession?.registerWebView {
+            host.destroyedBySession = true
+            destroyCurrentWebView()
+        }
         onDispose {
             unregister?.invoke()
             destroyCurrentWebView()
@@ -158,43 +164,52 @@ fun WebAppScreen(
         }
     }
 
-    // Tracks tunnel + proxy state directly off StateFlows so setNetworkAvailable(false) runs even
-    // while the Activity is stopped in the background and setNetworkAvailable(true) runs only once
-    // the new proxy port is active in Chromium.
-    LaunchedEffect(tunnelState, webProxy) {
-        combine(tunnelState, webProxy.appliedPort) { state, applied ->
-            val port = (state as? TunnelController.State.Up)?.proxyPort
-            if (port != null && applied == port) port else null
-        }.collect { readyPort ->
-            val view = host.webView ?: return@collect
-            if (readyPort == null) {
-                if (host.isOnline) {
-                    view.setNetworkAvailable(false)
-                    host.isOnline = false
+    // Tracks tunnel + proxy state directly on Android's main Looper (independent of Compose's
+    // frame clock) so setNetworkAvailable(false) runs even while the Activity is stopped in the
+    // background and setNetworkAvailable(true) runs only once the new proxy port is active.
+    DisposableEffect(tunnelState, webProxy) {
+        val networkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        networkScope.launch {
+            combine(tunnelState, webProxy.appliedPort) { state, applied ->
+                val port = (state as? TunnelController.State.Up)?.proxyPort
+                if (port != null && applied == port) port else null
+            }.collect { readyPort ->
+                val view = host.webView ?: return@collect
+                if (readyPort == null) {
+                    if (host.isOnline) {
+                        view.setNetworkAvailable(false)
+                        host.isOnline = false
+                    }
+                } else {
+                    if (!host.isOnline) {
+                        view.setNetworkAvailable(true)
+                        host.isOnline = true
+                    } else if (host.lastOnlinePort != null && host.lastOnlinePort != readyPort) {
+                        view.setNetworkAvailable(false)
+                        view.setNetworkAvailable(true)
+                    }
+                    host.lastOnlinePort = readyPort
                 }
-            } else {
-                if (!host.isOnline) {
-                    view.setNetworkAvailable(true)
-                    host.isOnline = true
-                } else if (host.lastOnlinePort != null && host.lastOnlinePort != readyPort) {
-                    view.setNetworkAvailable(false)
-                    view.setNetworkAvailable(true)
-                }
-                host.lastOnlinePort = readyPort
             }
+        }
+        onDispose {
+            networkScope.cancel()
         }
     }
 
-    LaunchedEffect(containerReady, proxyReady, proxyPort, navigateRequest, recreateCount) {
-        if (navigateRequest != null && navigateRequest.first != host.handledNavigateSeq) {
-            host.handledNavigateSeq = navigateRequest.first
-            host.pendingUrl = navigateRequest.second
+    fun syncWebView(
+        container: FrameLayout,
+        activeProxyPort: Int?,
+        isProxyReady: Boolean,
+        request: Pair<Long, String>?,
+    ) {
+        if (request != null && request.first != host.handledNavigateSeq) {
+            host.handledNavigateSeq = request.first
+            host.pendingUrl = request.second
         }
-        if (!proxyReady) return@LaunchedEffect
-        val activePort = proxyPort
+        if (!isProxyReady || host.destroyedBySession) return
         val existing = host.webView
         if (existing == null) {
-            val container = host.container ?: return@LaunchedEffect
             val created = WebView(container.context).apply {
                 WebSecurity.harden(this)
                 webViewClient = LandingWebViewClient(
@@ -250,7 +265,7 @@ fun WebAppScreen(
             )
             host.webView = created
             host.isOnline = true
-            host.lastOnlinePort = activePort
+            host.lastOnlinePort = activeProxyPort
             latestOnWebViewChanged(created)
             val target = host.pendingUrl ?: host.currentUrl
             host.pendingUrl = null
@@ -272,13 +287,13 @@ fun WebAppScreen(
             factory = { context ->
                 FrameLayout(context).apply {
                     visibility = if (visible) View.VISIBLE else View.INVISIBLE
-                }.also {
-                    host.container = it
-                    containerReady = true
                 }
             },
             update = { container ->
+                host.recreateGeneration = recreateCount
                 container.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+                host.currentUrl = url
+                syncWebView(container, proxyPort, proxyReady, navigateRequest)
             },
         )
         if (visible && !proxyReady) {
@@ -327,13 +342,14 @@ fun WebAppScreen(
 }
 
 private class WebViewHost {
-    var container: FrameLayout? = null
     var webView: WebView? = null
     var isOnline: Boolean = false
     var lastOnlinePort: Int? = null
     var handledNavigateSeq: Long = 0L
     var pendingUrl: String? = null
     var currentUrl: String = ""
+    var recreateGeneration: Int = 0
+    var destroyedBySession: Boolean = false
 }
 
 private class LandingWebViewClient(
@@ -390,13 +406,23 @@ private fun openExternalBrowser(context: Context, url: String) {
     }
 }
 
-private fun extractFileChooserUris(resultCode: Int, data: Intent?): Array<Uri>? {
+internal fun extractFileChooserUris(resultCode: Int, data: Intent?): Array<Uri>? {
     if (resultCode != Activity.RESULT_OK || data == null) return null
-    val clipData = data.clipData
-    if (clipData != null && clipData.itemCount > 0) {
-        val uris = (0 until clipData.itemCount).mapNotNull { clipData.getItemAt(it).uri }
-        if (uris.isNotEmpty()) return uris.toTypedArray()
+    val raw = buildList {
+        val clipData = data.clipData
+        if (clipData != null && clipData.itemCount > 0) {
+            for (i in 0 until clipData.itemCount) {
+                clipData.getItemAt(i).uri?.let(::add)
+            }
+        }
+        if (isEmpty()) {
+            data.data?.let(::add)
+        }
+        if (isEmpty()) {
+            WebChromeClient.FileChooserParams.parseResult(resultCode, data)?.let(::addAll)
+        }
     }
-    data.data?.let { return arrayOf(it) }
-    return WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+    return WebAddress.filterFileChooserUris(raw) { it.scheme }
+        .takeIf { it.isNotEmpty() }
+        ?.toTypedArray()
 }

@@ -94,6 +94,14 @@ object WebAddress {
     fun isInDomain(url: String, domain: String, allowCleartextLocalhost: Boolean = false): Boolean =
         classify(url, domain, allowCleartextLocalhost) == NavigationAction.IN_APP
 
+    /**
+     * Keeps only `content:` URIs returned by a file chooser (case-insensitive scheme),
+     * dropping `file:` and any other scheme so a third-party picker cannot hand the WebView
+     * a path to this app's own private files.
+     */
+    fun <T> filterFileChooserUris(uris: Iterable<T>, schemeOf: (T) -> String?): List<T> =
+        uris.filter { schemeOf(it).equals("content", ignoreCase = true) }
+
     private fun normalizeDomain(domain: String): String =
         domain.trim().lowercase(Locale.ROOT).trimEnd('.')
 }
