@@ -110,7 +110,11 @@ class TunnelRefresher(
      * tunnel's start, or a sign-in) and then every [interval] while it stays true. A false cancels
      * the wait. Never returns: collect it on the process scope.
      */
-    suspend fun keepCurrent(active: Flow<Boolean>, interval: Duration = INTERVAL) {
+    suspend fun keepCurrent(
+        active: Flow<Boolean>,
+        interval: Duration = INTERVAL,
+        wait: suspend (Duration) -> Unit = { delay(it) },
+    ) {
         active.distinctUntilChanged().collectLatest { on ->
             while (on) {
                 try {
@@ -120,7 +124,7 @@ class TunnelRefresher(
                 } catch (e: Exception) {
                     log("enrollment: the tunnel refresh failed: ${e.javaClass.simpleName}")
                 }
-                delay(interval)
+                wait(interval)
             }
         }
     }

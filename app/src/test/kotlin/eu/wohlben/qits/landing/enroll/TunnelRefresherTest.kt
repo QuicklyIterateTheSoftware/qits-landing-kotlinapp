@@ -14,13 +14,17 @@ import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.tunnel.TunnelHttp
 import eu.wohlben.qits.landing.tunnel.TunnelWays
 import eu.wohlben.qits.landing.update.ApkStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.jupiter.api.AfterEach
@@ -33,8 +37,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class TunnelRefresherTest {
     @TempDir
@@ -294,27 +300,44 @@ class TunnelRefresherTest {
     @Test
     fun `it refreshes on every start and every interval while active, and stops when not`() = runBlocking {
         val active = MutableStateFlow(false)
+        val waited = Channel<Duration>(Channel.UNLIMITED)
+        val tick = Channel<Unit>(Channel.RENDEZVOUS)
+        val cancelled = Channel<Unit>(Channel.UNLIMITED)
         val loopScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            loopScope.launch { phone.refresher.keepCurrent(active, interval = 200.milliseconds) }
-            Thread.sleep(200)
+            loopScope.launch {
+                phone.refresher.keepCurrent(active, interval = TunnelRefresher.INTERVAL) { duration ->
+                    waited.trySend(duration)
+                    try {
+                        tick.receive()
+                    } catch (e: CancellationException) {
+                        cancelled.trySend(Unit)
+                        throw e
+                    }
+                }
+            }
+            withTimeout(10.seconds) { active.subscriptionCount.first { it > 0 } }
             assertEquals(0, estate.count("GET ${FakeEstate.DEVICE}"), "nothing while the app is in the background")
+            assertNull(waited.tryReceive().getOrNull(), "no wait scheduled while inactive")
 
             active.value = true
-            Thread.sleep(300)
-            assertTrue(estate.count("GET ${FakeEstate.DEVICE}") >= 1, "at once on the start")
-            Thread.sleep(800)
-            assertTrue(estate.count("GET ${FakeEstate.DEVICE}") >= 3, "then every interval: ${estate.count("GET ${FakeEstate.DEVICE}")}")
+            assertEquals(TunnelRefresher.INTERVAL, withTimeout(10.seconds) { waited.receive() }, "at once on the start")
+            assertEquals(1, estate.count("GET ${FakeEstate.DEVICE}"), "at once on the start")
+
+            repeat(2) { round ->
+                withTimeout(10.seconds) { tick.send(Unit) }
+                assertEquals(TunnelRefresher.INTERVAL, withTimeout(10.seconds) { waited.receive() }, "then every interval")
+                assertEquals(round + 2, estate.count("GET ${FakeEstate.DEVICE}"), "then every interval")
+            }
 
             active.value = false
-            Thread.sleep(200)
-            val stopped = estate.count("GET ${FakeEstate.DEVICE}")
-            Thread.sleep(600)
-            assertEquals(stopped, estate.count("GET ${FakeEstate.DEVICE}"), "nothing once in the background")
+            withTimeout(10.seconds) { cancelled.receive() }
+            assertEquals(3, estate.count("GET ${FakeEstate.DEVICE}"), "nothing once in the background")
+            assertNull(waited.tryReceive().getOrNull(), "no further wait once inactive")
 
             active.value = true
-            Thread.sleep(300)
-            assertTrue(estate.count("GET ${FakeEstate.DEVICE}") >= stopped + 1, "the next start refreshes at once")
+            assertEquals(TunnelRefresher.INTERVAL, withTimeout(10.seconds) { waited.receive() }, "the next start refreshes at once")
+            assertEquals(4, estate.count("GET ${FakeEstate.DEVICE}"), "the next start refreshes at once")
         } finally {
             loopScope.cancel()
         }
