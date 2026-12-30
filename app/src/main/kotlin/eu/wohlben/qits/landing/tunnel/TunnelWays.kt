@@ -27,7 +27,7 @@ import kotlin.time.Duration.Companion.seconds
 internal val TunnelThreads: CoroutineDispatcher =
     Executors.newCachedThreadPool { Thread(it, "tunnel-ways").apply { isDaemon = true } }.asCoroutineDispatcher()
 
-/** The app's one tunnel, as `NodesMove` leads it from one way to the other. [calls] are those of the estate's client. */
+/** The app's one tunnel, while [eu.wohlben.qits.landing.enroll.TunnelRefresher] tries a changed config. [calls] are those of the estate's client. */
 class TunnelWays(
     private val tunnel: TunnelController,
     private val session: AuthSession,
@@ -36,19 +36,10 @@ class TunnelWays(
     private val patience: Duration = 30.seconds,
     private val onAnsweringAgain: () -> Unit = {},
 ) : Ways {
-    override val failed: Boolean get() = tunnel.state.value is TunnelController.State.Failed
-
-    override fun retry() = tunnel.retry()
-
     override suspend fun quiet(): Boolean = withTimeoutOrNull(patience) {
         while (!calls.none) delay(50.milliseconds)
         true
     } ?: false
-
-    override suspend fun switch(change: () -> Unit) = whileNoToken {
-        change()
-        tunnel.restart()
-    }
 
     override suspend fun tryInstead(trial: suspend () -> Boolean, change: () -> Unit): Boolean = whileNoToken {
         tunnel.whileStopped { (inFront(trial) == true).also { if (it) change() } }

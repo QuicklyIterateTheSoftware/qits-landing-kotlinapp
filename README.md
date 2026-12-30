@@ -41,14 +41,14 @@ an invited person was sent.
   person scans or pastes it, and presses Connect (`JoinTest` holds the manifest to that). The field's
   text is not in the saved instance state: an invitation's link is worth an admin account.
 - **The name** defaults to the phone's model as a DNS label (`Pixel 8 Pro` becomes `pixel-8-pro`)
-  and must stay one: lower-case letters, digits and inner dashes, at most 63, network-access's rule.
+  and must stay one: lower-case letters, digits and inner dashes, at most 63.
 - **The join.** `Enroller` makes an X25519 key pair with the tunnel core's `Tunnel.generateKeyPair()`
   and sends `{token, publicKey, name, client: "qits-app"}` to `<the link's path>/redeem`, anonymously
   (no Authorization header), with the token's download key as the header `Qits-Key`, directly
   (`ApkStore.directClient()`: there is no tunnel yet) and without following a redirect. The 201 is
   `{connection, next}`; the app stores the connection as the tunnel core's JSON
-  (`TunnelJson.ofConnection`), exactly what network-access answers for the peer. The app knows two networks,
-  `qits-private` and `nodes` ("Two networks"); a connection to another one is not stored: it needs a newer app. The token belongs to the
+  (`TunnelJson.ofConnection`), matching what `nodes-control` answers for the device. The app accepts
+  the `nodes` network; a connection to another one is not stored: it needs a newer app. The token belongs to the
   first key that asked, so after a lost answer the app asks again with the same key pair: it is
   kept, sealed, in `noBackupFilesDir/joining.json` until the phone is connected, with the token's hash
   (the last 5 links' side by side). A refused token keeps its pair, since the public host refuses every
@@ -122,7 +122,7 @@ enrollment", steps 4-5; the idp side is qits-4184).
   `Authorization: Bearer <access>`, and on a 401 renews once and repeats the call. Without a session
   a call fails with `NotSignedInException` before it leaves the phone.
 - **The end of a session.** `invalid_grant` on a refresh (spent, expired after the web session's
-  720 h idle / 2160 h absolute, or revoked, as the idp does when network-access revokes the peer)
+  720 h idle / 2160 h absolute, or revoked when the device is removed)
   drops both tokens, and the home pane says the session ended and shows sign-in again. Only
   `invalid_grant` ends it: a refresh the idp cannot answer, or refuses for any other reason, keeps
   the session. The self-update waits for an in-flight token call before it installs, so a rotated
@@ -131,23 +131,26 @@ enrollment", steps 4-5; the idp side is qits-4184).
 
 ## Keeping the config current
 
-The join says `client: "qits-app"`, so the peer is managed `CLIENT`: nobody updates its config
-but the app, as the CLI does for its companion (`qits network-access status`). `TunnelRefresher`
-runs, with a session, on every start and every 15 minutes while the app is in front: its loop
-(`keepCurrent`) follows `TunnelController.inFront` (true from `onStart` to `onStop`, the tunnel's
-own lifecycle) and the session, and stops at `onStop` or sign-out. Each round, with the person's
-bearer and through the tunnel:
+The join says `client: "qits-app"`, so the device is managed: nobody updates its config
+but the app. `TunnelRefresher` runs, with a session, on every start and every 15 minutes while the
+app is in front: its loop (`keepCurrent`) follows `TunnelController.inFront` (true from `onStart` to
+`onStop`, the tunnel's own lifecycle) and the session, and stops at `onStop` or sign-out. Each round,
+with the person's bearer and through the tunnel, `NodesClient` asks `nodes-control` (`https://nodes.<domain>`):
 
-1. `getPeer` (`GET https://network-access.qits.<domain>/network-access/api/peers/{peerId}`): a
-   `status` other than `ACTIVE`, or network-access's own 404 (JSON with a `message`; a 404 from
-   anything on the way does not count), means the peer is revoked or gone. Like the CLI, the app
-   reads the status here: `getPeerTunnel` still answers 200 for a revoked peer.
-2. `getPeerTunnel` (`…/peers/{peerId}/tunnel`): compared with the stored tunnel JSON as JSON (key
-   order and whitespace do not matter). A different one is stored and the tunnel restarts on it
-   (`credentialsChanged`); the same one changes nothing. Its own 404 is a gone peer too.
+1. `getDevice` (`GET /nodes/api/devices/{id}`): a non-null `removedAt` means the device was removed
+   (never a 404: that is also the answer when somebody else signed in on the phone).
+2. `getDeviceConnection` (`GET /nodes/api/devices/{id}/connection`): validated by `TunnelJson.isOfNodes`
+   (server `public.<node>.nodes.<domain>` or `<domain>`, addresses in `100.99.0.0/16`, at most 16 private
+   routes `/16` or smaller; routes covering the phone's current Wi-Fi are left out via `besideWifi`).
+   Compared with the stored tunnel JSON as JSON (key order and whitespace do not matter). A changed
+   connection is tried with `HttpsWayTrial` while the tunnel in use is down and token calls wait
+   (`TunnelWays.tryInstead`); once it answers, it is stored and the tunnel restarts on it. A changed
+   connection that does not work, while the current one does, is left alone for a day; another one is
+   tried at once. Because the edge is a DNS name, a start without a network fails; the app retries
+   when a network returns and every 10 s while in front.
 
-**An edge that is silent** (`EdgeWatch`, qits-5026). The edge drops a revoked peer from its
-configuration, so on a real phone neither the REVOKED above nor the idp's `invalid_grant` gets
+**An edge that is silent** (`EdgeWatch`, qits-5026). The edge drops a removed device from its
+configuration, so on a real phone neither `removedAt` above nor the idp's `invalid_grant` gets
 through: both come through the tunnel. When a call fails in front, over a running tunnel whose last
 handshake is missing or older than three minutes, the app forgets what the panes read and says "The
 platform does not answer this phone", with Try again and Connect again (which gives the enrollment
@@ -155,51 +158,10 @@ up). It cannot tell a removed phone from one without a network, so it never drop
 the session by itself. The next answered call brings the panes back. Removed while it is in front, a
 phone notices at its next call after the three minutes, at the latest with the 15-minute refresh.
 
-A revoked or gone peer drops the enrollment and the session, takes the tunnel down, and the enroll
+A removed device drops the enrollment and the session, takes the tunnel down, and the enroll
 card says "This phone was removed from the network. Connect it again with a new link." Anything else (a refusal, a 5xx, no
-tunnel, an answer for another peer or one that is no tunnel) keeps the current config, and the
+tunnel, an answer for another device or one that leads out of the platform) keeps the current config, and the
 next interval tries again.
-
-## Two networks
-
-Phones move from the old VPN (qits-network-access) to the network of the nodes (nodes-control, qits-5348). The
-app does it by itself, and nobody signs in again. `NodesMove` decides, `NodesClient` asks the nodes with the
-person's bearer.
-
-- **The move.** After each good round of the tunnel refresh the app reads `getDeviceEntrance`. While it is off, or the
-  nodes know no devices, that is all, and everything is as before. When it is open the phone registers with
-  the id, name and key it has (the sign-in hangs on the id), reads its connection and tries it.
-- **The trial** (`HttpsWayTrial`) is a second tunnel beside the one in use. The idp and the nodes each have to answer a real
-  HTTPS call within 20 s together. It never sends a token: one that is spent in a dead tunnel ends the sign-in.
-  Good: the app waits for a moment without a call and restarts its tunnel on the new way, while no token call is
-  under way (`AuthSession.whileIdle`). A download counts as a call until its last byte. Bad, or refused by the nodes: the next try is a day later.
-- **Back.** With two ways stored, the app looks once a minute, while it is in front, whether the one in use answers, also
-  with nobody signed in. After three minutes of silence it tries the other one, and takes it if that works and the
-  first is still silent. Short looks at the app count together. After going back the next move is a day later.
-  While the other one does not work either, as without a network, the next trials come after 1, 2, 4 and then every
-  5 minutes; when the phone gets a network again, it looks at once.
-- **On the nodes** the refresh asks `getDevice` and `getDeviceConnection` instead of network-access. A changed
-  connection is taken once it has worked. That trial leads to the same server with the same key, and the server answers only
-  the tunnel that called last. So the tunnel in use is down meanwhile, and token calls wait until one is up again: an
-  answer to a refresh that is lost ends the sign-in. A changed connection that did not work, while the current one does, is left alone for a day;
-  another one is tried at once. The endpoint is a name, so a start without a network fails; it is tried
-  again every 10 s.
-- **What is taken as a config.** Only a server `public.<node>.nodes.<domain>` or `<domain>`, the domain the app was built for, addresses
-  in `100.99.0.0/16` and at most 16 routes, each `/16` or smaller and inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `100.64.0.0/10`
-  (`TunnelJson.isOfNodes`); one other route refuses the whole config. A route that covers the Wi-Fi the phone is in is left out and logged, the others are
-  kept (`besideWifi`); if the DNS server is behind it, the config is not taken there. Elsewhere the next refresh has the route again.
-- **What ends the enrollment.** Only a definite word of every network that has the phone. Of the nodes that is a
-  `removedAt`, never a 404: that is also the answer when somebody else signed in on the phone. When the old entry is gone, the
-  nodes are asked; while they have the phone it goes through them, and without a word of theirs it stays as it is.
-  Whether the *sign-in* ends is for the idp to say.
-  The app never revokes its own old entry and never deletes its device at the nodes, also not when it goes back: a removal of
-  either ends the sign-in, except the clean-up after a move (`MOVED`).
-- **The files.** `enrollment.json` keeps the old way unchanged, so an app from before finds its enrollment. The way
-  through the nodes and which one is in use are in `nodes.json` beside it, which holds no secret. Once the old entry has ended that file is the only way in, so there is a second
-  copy, `nodes-copy.json`, and each file is synced before it replaces the old one (`SafeFiles`). What a full disk does
-  not take counts in memory until the app ends. A phone that joined the
-  nodes has no old way: its `enrollment.json` has a tunnel that an old app cannot start, for with one
-  it would ask network-access, which does not know the phone, and give the enrollment up.
 
 ## The panes
 
@@ -263,16 +225,14 @@ had a handshake: the answer to a refresh that is lost ends the sign-in.
 |---|---|---|
 | Background | The real tunnel core sends no packet for 16 s after the app is left, and its proxy port is closed; unstopped it would repeat its handshake every 5 s. No call is made either. | Three whole minutes: nothing is left running that could start later, which `TunnelRefresherTest` holds for the 15-minute refresh. An edge that answers: this one is a silent UDP port. |
 | Refresh | Within 5 s of the return the visible pane shows what changed meanwhile, over a fake estate. | The time a real handshake and a mobile network take. |
-| Removed phone | Told REVOKED, or cut off by the edge: nothing read before is on the screen, and enrolling again leaves no file behind. The real core over an edge that never answers leads to the same screen. | That the real edge drops a revoked peer: qits-network-access-goservice configures ACTIVE peers only. |
+| Removed phone | Told removed, or cut off by the edge: nothing read before is on the screen, and enrolling again leaves no file behind. The real core over an edge that never answers leads to the same screen. | That the real edge drops a removed device: `nodes-control` configures active devices only. |
 | Update | The files and Keystore keys as release 2026.1220.204535 leaves them are read: enrolled, signed in, the key taken by the real core. | Android replacing the package: the step `self-update test` does that ("Instrumented tests"), with the debug key, because the release key is not in the build. The owner saw an update work on a phone on 2026-12-23. |
-| Move to the nodes | Over a fake estate whose entrance opens: the phone goes through the nodes, stays enrolled and signed in, and reads its panes there after the old entry is revoked. | The real entrance, two real tunnels side by side, and a mobile network. |
 | Updated notice | Over the real UI and the app's preferences, as versionCode 2 after 1: the Phone tab says "Updated to version 2.0." until "OK", also after an earlier start that nobody dismissed it in. A first install says nothing. | A real update and a new process: the versions are claimed by the test's app, in one process. The badge on the tab. |
 
 ## Pacts
 
-`PeerTunnelPactTest` (qits-network-access-service, `getPeer` and
-`getPeerTunnel` in "a device peer behind a gateway that routes the overlay"), `NodesPactTest`
-(nodes-control-goservice, the devices as the person asks for them), `WorkPactTest`
+`NodesPactTest` (nodes-control-goservice, `getDevice` and `getDeviceConnection` as the person asks
+for them), `WorkPactTest`
 (qits-projects-goservice), `ReleasePactTest` (qits-release-service) and `IdpTokenPactTest`
 (`connectDevice` in "an open invitation that connects a device", and `issueToken` in "an authorization code issued to the android app" and "an android app session to
 refresh"), all from the providers' golden masters. The idp's provider name is `qits-idp-service`:

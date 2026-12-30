@@ -16,8 +16,6 @@ import eu.wohlben.qits.landing.enroll.Enroller
 import eu.wohlben.qits.landing.enroll.EnrollmentStore
 import eu.wohlben.qits.landing.enroll.GomobileKeyPairGenerator
 import eu.wohlben.qits.landing.enroll.NodesClient
-import eu.wohlben.qits.landing.enroll.NodesMove
-import eu.wohlben.qits.landing.enroll.PeerTunnelClient
 import eu.wohlben.qits.landing.enroll.RedeemClient
 import eu.wohlben.qits.landing.enroll.TunnelRefresher
 import eu.wohlben.qits.landing.panes.Panes
@@ -48,10 +46,13 @@ import eu.wohlben.qits.landing.work.WorkClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.File
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The app's object graph, built once per process. The emulator tests build it once more over a fake
@@ -122,10 +123,10 @@ open class QitsApp : Application() {
         private set
 
     /**
-     * Keeps the stored tunnel JSON current (the peer is managed `CLIENT`): on every start and every
-     * 15 minutes while the app is in front and signed in, it asks network-access for the peer and
-     * its tunnel, restarts the tunnel on a changed one and unenrolls on a revoked peer. It also brings the
-     * phone to the network of the nodes ([NodesMove], qits-5348).
+     * Keeps the stored tunnel JSON current (the device is managed): on every start and every
+     * 15 minutes while the app is in front and signed in, it asks `nodes-control` for the device
+     * and its connection, tries a changed config before taking it over, and unenrolls on a removed
+     * device.
      */
     lateinit var tunnelRefresher: TunnelRefresher
         private set
@@ -223,21 +224,14 @@ open class QitsApp : Application() {
             }
         }
         val ways = TunnelWays(tunnel, session, edge, calls) { if (session.isSignedIn) panes.loadProjects() }
-        val move = NodesMove(
+        tunnelRefresher = TunnelRefresher(
             nodes = NodesClient(authenticated, NodesClient.base(info.domain), info.domain, log) { wifiNetworks(this) },
             store = enrollment,
             trial = HttpsWayTrial(core, baseClient(), tunnel, HttpsWayTrial.urls(info.domain), log = log),
             ways = ways,
-            log = log,
-        )
-        tunnelRefresher = TunnelRefresher(
-            client = PeerTunnelClient(authenticated, PeerTunnelClient.base(info.domain)),
-            store = enrollment,
             signedIn = { session.isSignedIn },
-            onChanged = { ways.switch {} },
             onRevoked = enroller::revoked,
             log = log,
-            move = move,
         )
         // Lives as the tunnel does: from onStart to onStop, and only with a session.
         scope.launch {
@@ -271,8 +265,16 @@ open class QitsApp : Application() {
         scope.launch {
             tunnel.state.collect { if (it is TunnelController.State.Stopped) http.connectionPool.evictAll() }
         }
-        scope.launch { move.watch(tunnel.inFront) }
-        whenNetworkIsBack(this, log, move::networkBack)
+        // The edge of the nodes is a DNS name, so a start without a network fails; retry while in front or when a network returns.
+        scope.launch {
+            tunnel.inFront.collectLatest { front ->
+                while (front) {
+                    delay(10.seconds)
+                    if (tunnel.state.value is TunnelController.State.Failed) tunnel.retry()
+                }
+            }
+        }
+        whenNetworkIsBack(this, log) { if (tunnel.state.value is TunnelController.State.Failed) tunnel.retry() }
         ProcessLifecycleOwner.get().lifecycle.addObserver(tunnel)
 
         installer = SystemApkInstaller(this)

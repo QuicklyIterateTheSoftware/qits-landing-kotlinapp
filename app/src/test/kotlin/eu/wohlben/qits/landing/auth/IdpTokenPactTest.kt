@@ -121,7 +121,7 @@ class IdpTokenPactTest {
         .body(
             PactDslJsonBody()
                 .`object`("connection")
-                .stringValue("network", "qits-private")
+                .stringMatcher("network", "nodes|qits-private", "nodes")
                 .uuid("id", Fixtures.PEER_ID)
                 .stringType("address", "10.9.0.7")
                 .stringType("addressRange", "10.9.0.0/24")

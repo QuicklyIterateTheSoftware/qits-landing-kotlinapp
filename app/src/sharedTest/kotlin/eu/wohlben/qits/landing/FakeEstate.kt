@@ -62,20 +62,9 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
     @Volatile
     var technicalIds = true
 
-    /** What network-access says of the phone's peer. */
+    /** The phone at the nodes: whether it was removed (null: not known to the nodes). */
     @Volatile
-    var peerStatus = "ACTIVE"
-
-    /** Whether the nodes let devices in; null: a service from before the devices. */
-    @Volatile
-    var entrance: Boolean? = null
-
-    /** The phone at the nodes: not there (null), or there and whether it was removed. */
-    @Volatile
-    var deviceRemoved: Boolean? = null
-
-    /** The way through the nodes, beside [proxy]: the tunnels of its addresses lead there. */
-    val nodesWay: ConnectProxy by lazy { ConnectProxy(server.port) }
+    var deviceRemoved: Boolean? = false
 
     /** Runs before a call is answered: a test that holds it back holds the answer back. */
     @Volatile
@@ -100,9 +89,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
 
     val proxy = ConnectProxy(server.port)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val core = FakeTunnelCore(proxy.port).apply {
-        portOf = { if ("\"100.99." in it) nodesWay.port else port }
-    }
+    val core = FakeTunnelCore(proxy.port)
     val tunnel = TunnelController(core, { TunnelCredentials("{}", "k") }, scope)
 
     private val trust = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
@@ -146,7 +133,6 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
     override fun close() {
         scope.cancel()
         proxy.close()
-        nodesWay.close()
         server.close()
     }
 
@@ -170,24 +156,19 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         if (call.host == "idp.qits.$DOMAIN") {
             return 200 to """{"access_token":"access-1","token_type":"Bearer","expires_in":900,"refresh_token":"refresh-2"}"""
         }
-        if (call.host == "nodes.$DOMAIN" && entrance == null) return 404 to "404 page not found"
+        // Unauthenticated probe URL used by HttpsWayTrial.
+        if (call.host == "nodes.$DOMAIN" && call.path == "/nodes/api/device-entrance") {
+            return 200 to Fixtures.entrance(true)
+        }
         if (call.bearer != "Bearer access-1") return 401 to """{"message":"Not Authorized"}"""
         // A door of a request is told the project the names are of.
         if (call.path.startsWith(DOORS) && call.query != "project=demo") return 404 to """{"message":"no project: ${call.query}"}"""
         return when ("${call.host.substringBefore('.')} ${call.method} ${call.path}") {
-            "network-access GET $PEER" -> 200 to Fixtures.peer(peerStatus)
             // The self-update's check (qits-5197): nothing newer than the app under test.
             "registry GET $APK_LATEST" -> 200 to """{"name":"qits-landing-kotlinapp","version":"1.0","versionCode":1,
                 "sha256":"${"0".repeat(64)}","sizeBytes":1,"url":"https://registry.qits.$DOMAIN/artifacts/apk/qits-landing-kotlinapp/latest"}"""
-            "network-access GET $PEER/tunnel" -> 200 to Fixtures.tunnel()
-            "nodes GET /nodes/api/device-entrance" -> 200 to Fixtures.entrance(entrance == true)
-            "nodes POST /nodes/api/devices" -> {
-                deviceRemoved = false
-                201 to Fixtures.device()
-            }
             "nodes GET $DEVICE" -> deviceRemoved?.let { 200 to Fixtures.device(it) } ?: (404 to """{"code":"unknown-device","message":"no such device"}""")
-            "nodes GET $DEVICE/connection" ->
-                if (entrance == true) 200 to Fixtures.nodesConnection(domain = DOMAIN) else 409 to """{"code":"no-entrance","message":"off"}"""
+            "nodes GET $DEVICE/connection" -> 200 to Fixtures.nodesConnection(domain = DOMAIN)
             "projects GET $PROJECTS" -> 200 to """{"entries":[{"project":{"id":"p-1","name":"Demo","slug":"demo"}},
                 {"project":{"id":"p-2","name":"Other","slug":"other"}}]}"""
             "projects GET $PROJECTS/demo/work" -> 200 to WORK
@@ -251,7 +232,6 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         private val TECHNICAL_ID = Regex(""""(id|repoId|parent)":(null|"(?!manual-review)[^"]*"),""")
 
         const val DEVICE = "/nodes/api/devices/${Fixtures.PEER_ID}"
-        const val PEER = "/network-access/api/peers/${Fixtures.PEER_ID}"
 
         const val WORK = """{"entities":[
             {"id":"e","qualifiedId":"demo-1","title":"Exports","archetype":"EPIC","status":"IMPLEMENTING","parent":null,"parentQualifiedId":null,"priority":0,"blocked":false,"unmetNeeds":0},

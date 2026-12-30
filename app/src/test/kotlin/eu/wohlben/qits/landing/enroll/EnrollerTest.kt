@@ -88,9 +88,9 @@ class EnrollerTest {
 
     @Test
     fun `a connection of the nodes that leads out of the platform is not stored`() {
-        val good = Fixtures.connected(network = "nodes").replace("100.96.0.1/32", "10.231.0.0/16").replace("100.96.0.", "100.99.0.")
+        val good = Fixtures.connected()
         for (server in listOf("46.224.171.33:47812" to false, "public.platform.nodes.wohlben.eu:27812" to true)) {
-            idp.answer(201, good.replace("46.224.171.33:47812", server.first))
+            idp.answer(201, good.replace("public.platform.nodes.wohlben.eu:27812", server.first))
             enroller.enroll(idp.link(), "pixel-8")
             awaitSettled()
             assertEquals(server.second, store.isEnrolled, server.first)
@@ -99,7 +99,7 @@ class EnrollerTest {
 
     @Test
     fun `another id ends the session before it is stored, and the same one keeps it`() {
-        store.save(Enrollment(Fixtures.PEER_ID, "pixel-8", Fixtures.tunnel(), Fixtures.PRIVATE_KEY))
+        store.save(Enrollment(Fixtures.PEER_ID, "pixel-8", Fixtures.nodesTunnel(), Fixtures.PRIVATE_KEY))
         idp.answer(201, Fixtures.connected())
         enroller.enroll(idp.link(), "pixel-8")
         awaitSettled()

@@ -6,17 +6,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
 /** What the nodes say of this phone. */
@@ -27,20 +23,6 @@ sealed interface DeviceResult {
     data object Removed : DeviceResult
 
     data class Unknown(val reason: String) : DeviceResult
-}
-
-/** What [NodesClient.register] got back. */
-sealed interface RegisterResult {
-    data object Registered : RegisterResult
-
-    /** `key-removed`: the phone was a device of the nodes and was removed. */
-    data object Removed : RegisterResult
-
-    /** The nodes do not take the phone. */
-    data class Refused(val reason: String) : RegisterResult
-
-    /** No answer, or none that says whether the nodes have the phone now. */
-    data class Unknown(val reason: String) : RegisterResult
 }
 
 /**
@@ -60,15 +42,9 @@ class NodesClient(
         val said: String get() = "HTTP $code ${text("code").orEmpty()}".trim()
     }
 
-    /** Whether devices can connect. False also when the nodes know no devices, or give no answer. */
-    suspend fun entranceIsOpen(): Boolean {
-        val answer = call("device-entrance") ?: return false
-        return answer.code == 200 && answer.body?.get("node") is JsonObject && answer.body["problem"] == JsonNull
-    }
-
     /**
      * The phone as the nodes have it. A 404 says only that this person has no such device: somebody else may
-     * have signed in on the phone since it moved, or the service may be one from before the devices.
+     * have signed in on the phone.
      */
     suspend fun device(id: String): DeviceResult {
         val answer = call("devices/$id") ?: return DeviceResult.Unknown("no answer")
@@ -77,23 +53,6 @@ class NodesClient(
             answer.body?.get("removedAt") == JsonNull -> DeviceResult.Active
             answer.text("removedAt") != null -> DeviceResult.Removed
             else -> DeviceResult.Unknown("the answer does not say whether it was removed")
-        }
-    }
-
-    /** Adds the phone with the id it has at qits-network-access. The same phone again is no error. */
-    suspend fun register(id: String, name: String, publicKey: String): RegisterResult {
-        val body = buildJsonObject {
-            put("id", id)
-            put("name", name)
-            put("publicKey", publicKey)
-            put("managed", true)
-        }
-        val answer = call("devices", body) ?: return RegisterResult.Unknown("no answer")
-        return when (answer.code) {
-            200, 201 -> if (answer.text("id") == id) RegisterResult.Registered else RegisterResult.Unknown("another device was answered")
-            409 -> if (answer.text("code") == "key-removed") RegisterResult.Removed else RegisterResult.Refused(answer.said)
-            400, 403 -> RegisterResult.Refused(answer.said)
-            else -> RegisterResult.Unknown(answer.said)
         }
     }
 
@@ -113,12 +72,11 @@ class NodesClient(
         }
     }
 
-    private suspend fun call(path: String, body: JsonObject? = null): Answer? = withContext(Dispatchers.IO) {
+    private suspend fun call(path: String): Answer? = withContext(Dispatchers.IO) {
         val url = base.newBuilder().addPathSegments("nodes/api/$path").build()
-        val request = Request.Builder().url(url).header("Accept", "application/json")
-        if (body != null) request.post(body.toString().toRequestBody(JSON))
+        val request = Request.Builder().url(url).header("Accept", "application/json").build()
         try {
-            client.newCall(request.build()).execute().use { response ->
+            client.newCall(request).execute().use { response ->
                 val text = response.body.string()
                 Answer(response.code, runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull())
             }
@@ -130,8 +88,6 @@ class NodesClient(
     }
 
     companion object {
-        private val JSON = "application/json".toMediaType()
-
         fun base(domain: String): HttpUrl = "https://nodes.$domain/".toHttpUrl()
     }
 }

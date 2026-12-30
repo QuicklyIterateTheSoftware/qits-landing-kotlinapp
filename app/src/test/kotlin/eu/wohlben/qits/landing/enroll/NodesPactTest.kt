@@ -32,8 +32,6 @@ class NodesPactTest {
         const val DEVICE = "a device of a person, asked by the person"
         const val REMOVED = "a device that was removed, asked by the person"
 
-        /** That of the recorded device. */
-        const val KEY = "cGhvbmUgICAgICAgICAgICAgICAgICAgICAgICAgICA="
         private const val BEARER = "Bearer contract-person"
         private val PARAMS = mapOf("device" to Fixtures.PEER_ID, "authorization" to BEARER)
         private val ON_START = mapOf("kind" to "event", "event" to "onStart")
@@ -44,42 +42,8 @@ class NodesPactTest {
     private fun PactDslRequestWithPath.asThePerson() = headerFromProviderState("Authorization", "\${authorization}", BEARER)
 
     @Pact(consumer = CONSUMER)
-    fun entrance(builder: PactDslWithProvider): V4Pact = builder
-        .asked(OPEN, "move to the nodes: getDeviceEntrance")
-        .path("/nodes/api/device-entrance")
-        .asThePerson()
-        .willRespondWith()
-        .status(200)
-        .matchHeader("Content-Type", "application/json.*", "application/json")
-        .body(PactDslJsonBody().nullValue("problem").`object`("node").stringType("target", "laptop").closeObject()!!)
-        .toPact(V4Pact::class.java)
-        .referencing(PROVIDER, "getDeviceEntrance", ON_START)
-
-    @Pact(consumer = CONSUMER)
-    fun register(builder: PactDslWithProvider): V4Pact = builder
-        .given(DEVICE, PARAMS)
-        .uponReceiving("move to the nodes: createDevice")
-        .method("POST")
-        .path("/nodes/api/devices")
-        .asThePerson()
-        .matchHeader("Content-Type", "application/json.*", "application/json")
-        .body(
-            PactDslJsonBody()
-                .valueFromProviderState("id", "\${device}", Fixtures.PEER_ID)
-                .stringValue("name", "phone")
-                .stringValue("publicKey", KEY)
-                .booleanValue("managed", true),
-        )
-        .willRespondWith()
-        .status(200)
-        .matchHeader("Content-Type", "application/json.*", "application/json")
-        .body(PactDslJsonBody().valueFromProviderState("id", "\${device}", Fixtures.PEER_ID))
-        .toPact(V4Pact::class.java)
-        .referencing(PROVIDER, "createDevice", ON_START)
-
-    @Pact(consumer = CONSUMER)
     fun connection(builder: PactDslWithProvider): V4Pact = builder
-        .asked(OPEN, "move to the nodes: getDeviceConnection")
+        .asked(OPEN, "refresh the tunnel: getDeviceConnection")
         .pathFromProviderState("/nodes/api/devices/\${device}/connection", "/nodes/api/devices/${Fixtures.PEER_ID}/connection")
         .asThePerson()
         .willRespondWith()
@@ -123,18 +87,6 @@ class NodesPactTest {
         .addInterceptor { it.proceed(it.request().newBuilder().header("Authorization", BEARER).build()) }.build()
 
     private fun client(server: MockServer) = NodesClient(asPerson, "${server.getUrl()}/".toHttpUrl(), "example.org")
-
-    @Test
-    @PactTestFor(pactMethod = "entrance")
-    fun `an open entrance is one with a node and no problem`(server: MockServer) = runBlocking {
-        assertTrue(client(server).entranceIsOpen())
-    }
-
-    @Test
-    @PactTestFor(pactMethod = "register")
-    fun `the same phone again is registered`(server: MockServer) = runBlocking {
-        assertEquals(RegisterResult.Registered, client(server).register(Fixtures.PEER_ID, "phone", KEY))
-    }
 
     @Test
     @PactTestFor(pactMethod = "connection")

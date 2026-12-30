@@ -1,5 +1,18 @@
 package eu.wohlben.qits.landing.enroll
 
+import eu.wohlben.qits.landing.ConnectProxy
+import eu.wohlben.qits.landing.FakeEstate
+import eu.wohlben.qits.landing.auth.AuthSession
+import eu.wohlben.qits.landing.auth.BearerInterceptor
+import eu.wohlben.qits.landing.auth.SessionState
+import eu.wohlben.qits.landing.auth.SessionStore
+import eu.wohlben.qits.landing.auth.TokenClient
+import eu.wohlben.qits.landing.tunnel.CallsUnderWay
+import eu.wohlben.qits.landing.tunnel.EdgeWatch
+import eu.wohlben.qits.landing.tunnel.HttpsWayTrial
+import eu.wohlben.qits.landing.tunnel.TunnelController
+import eu.wohlben.qits.landing.tunnel.TunnelHttp
+import eu.wohlben.qits.landing.tunnel.TunnelWays
 import eu.wohlben.qits.landing.update.ApkStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -8,210 +21,315 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
-import mockwebserver3.Dispatcher
-import mockwebserver3.MockResponse
-import mockwebserver3.MockWebServer
-import mockwebserver3.RecordedRequest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 
 class TunnelRefresherTest {
     @TempDir
     lateinit var dir: File
 
-    private val server = MockWebServer()
-    private lateinit var store: EnrollmentStore
-    private var signedIn = true
-    private var restarts = 0
+    private lateinit var estate: FakeEstate
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var now = 1_800_000_000_000
     private var revocations = 0
+    private var wifi = emptyList<String>()
+    private val logged = CopyOnWriteArrayList<String>()
+    private val wrapper = FakeKeyWrapper()
+    private lateinit var phone: Phone
 
-    /** The proxied, authenticated client, as `QitsApp.authenticated`: here a fixed bearer. */
-    private val client = OkHttpClient.Builder()
-        .addInterceptor { it.proceed(it.request().newBuilder().header("Authorization", "Bearer access-token").build()) }
-        .build()
+    private inner class Phone {
+        val store = EnrollmentStore(File(dir, "enrollment.json"), wrapper, log = { logged += it })
+        val tunnel: TunnelController = TunnelController(estate.core, store, scope, beforeStop = { session.awaitAnswer() })
+        val edge = EdgeWatch(tunnel)
+        private val calls = CallsUnderWay()
+        val http = TunnelHttp.client(tunnel, estate.trusting()).newBuilder().addInterceptor(edge).eventListener(calls).build()
+        val session: AuthSession = AuthSession(
+            TokenClient(http, "https://idp.qits.${FakeEstate.DOMAIN}/idp/token".toHttpUrl()),
+            SessionStore(File(dir, "session.json"), wrapper),
+        ).apply { restore() }
+        private val authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
+        val trial = HttpsWayTrial(estate.core, estate.trusting(), tunnel, HttpsWayTrial.urls(FakeEstate.DOMAIN), limit = 700.milliseconds)
+        val ways = TunnelWays(tunnel, session, edge, calls, patience = 200.milliseconds)
+        val refresher = TunnelRefresher(
+            nodes = NodesClient(authenticated, NodesClient.base(FakeEstate.DOMAIN), FakeEstate.DOMAIN, wifi = { wifi }),
+            store = store,
+            trial = trial,
+            ways = ways,
+            signedIn = { session.isSignedIn },
+            onRevoked = { revocations++ },
+            clock = { now },
+            log = { logged += it },
+        )
+
+        fun refresh(): RefreshOutcome = runBlocking { refresher.refresh() }
+    }
 
     @BeforeEach
     fun setUp() {
-        server.start()
-        store = EnrollmentStore(File(dir, "enrollment.json"), FakeKeyWrapper())
-        store.save(Enrollment(Fixtures.PEER_ID, "pixel-8", Fixtures.tunnel(), Fixtures.PRIVATE_KEY))
+        estate = FakeEstate(dir)
+        EnrollmentStore(File(dir, "enrollment.json"), wrapper)
+            .save(Enrollment(Fixtures.PEER_ID, "pixel-8", Fixtures.nodesTunnel(domain = FakeEstate.DOMAIN), Fixtures.PRIVATE_KEY))
+        SessionStore(File(dir, "session.json"), wrapper).save("refresh-1")
+        phone = started()
     }
 
     @AfterEach
-    fun tearDown() = server.close()
-
-    private fun refresher() = TunnelRefresher(
-        client = PeerTunnelClient(client, server.url("/")),
-        store = store,
-        signedIn = { signedIn },
-        onChanged = { restarts++ },
-        onRevoked = { revocations++ },
-    )
-
-    private fun answer(code: Int, body: String = "", json: Boolean = true) = server.enqueue(
-        MockResponse.Builder().code(code).body(body).apply { if (json) addHeader("Content-Type", "application/json") }.build(),
-    )
-
-    private fun peer(status: String = "ACTIVE") = answer(200, Fixtures.peer(status))
-
-    @Test
-    fun `signed out nothing is called`() = runTest {
-        signedIn = false
-
-        assertEquals(RefreshOutcome.SKIPPED, refresher().refresh())
-        assertEquals(0, server.requestCount)
-        assertEquals(0, restarts)
+    fun tearDown() {
+        scope.cancel()
+        estate.close()
     }
 
-    @Test
-    fun `without an enrollment nothing is called`() = runTest {
-        store.clear()
-
-        assertEquals(RefreshOutcome.SKIPPED, refresher().refresh())
-        assertEquals(0, server.requestCount)
+    private fun started() = Phone().also {
+        it.tunnel.onStart(nobody)
+        assertEquals(true, it.tunnel.awaitProxyPortBlocking() != null)
     }
 
-    @Test
-    fun `a changed tunnel is stored and restarts the tunnel`() = runTest {
-        peer()
-        answer(200, Fixtures.tunnel(publicAddress = "203.0.113.7"))
-
-        assertEquals(RefreshOutcome.UPDATED, refresher().refresh())
-
-        val first = server.takeRequest()
-        assertEquals("/network-access/api/peers/${Fixtures.PEER_ID}", first.url.encodedPath)
-        assertEquals("Bearer access-token", first.headers["Authorization"])
-        val request = server.takeRequest()
-        assertEquals("GET", request.method)
-        assertEquals("/network-access/api/peers/${Fixtures.PEER_ID}/tunnel", request.url.encodedPath)
-        assertEquals("Bearer access-token", request.headers["Authorization"])
-        assertEquals(1, restarts)
-        assertEquals(
-            Json.parseToJsonElement(Fixtures.tunnel(publicAddress = "203.0.113.7")),
-            Json.parseToJsonElement(store.load()!!.tunnelJson),
-        )
-    }
-
-    @Test
-    fun `the same tunnel, in another key order, changes nothing`() = runTest {
-        peer()
-        answer(200, Fixtures.tunnelReordered())
-
-        assertEquals(RefreshOutcome.UNCHANGED, refresher().refresh())
-        assertEquals(0, restarts)
-        assertEquals(Fixtures.tunnel(), store.load()!!.tunnelJson, "the stored bytes stay as they were")
-    }
-
-    @Test
-    fun `a revoked peer drops the enrollment`() = runTest {
-        peer(status = "REVOKED")
-
-        assertEquals(RefreshOutcome.REVOKED, refresher().refresh())
-        assertEquals(1, revocations)
-        assertEquals(0, restarts)
-        assertEquals(1, server.requestCount, "a revoked peer's tunnel is not asked for")
-    }
-
-    @Test
-    fun `a peer network-access does not know drops the enrollment`() = runTest {
-        answer(404, """{"message":"no peer ${Fixtures.PEER_ID}"}""")
-        assertEquals(RefreshOutcome.REVOKED, refresher().refresh())
-
-        peer()
-        answer(404, """{"message":"no peer ${Fixtures.PEER_ID}"}""")
-        assertEquals(RefreshOutcome.REVOKED, refresher().refresh())
-
-        assertEquals(2, revocations)
-    }
-
-    @Test
-    fun `transient failures keep the stored config and the enrollment`() = runTest {
-        // A 404 that is not network-access's own (a gateway's page), a refusal, a server error,
-        // another peer's tunnel, and an answer that is not a tunnel.
-        answer(404, "<html>not found</html>", json = false)
-        answer(401)
-        answer(503, "busy", json = false)
-        peer()
-        answer(500)
-        peer()
-        answer(200, Fixtures.tunnel().replace(Fixtures.PEER_ID, "00000000-0000-4000-8000-000000000002"))
-        peer()
-        answer(200, "{}")
-
-        repeat(6) { assertEquals(RefreshOutcome.FAILED, refresher().refresh()) }
-        assertEquals(0, restarts)
+    private fun assertStays() {
         assertEquals(0, revocations)
-        assertEquals(Fixtures.tunnel(), store.load()!!.tunnelJson)
+        assertTrue(phone.store.isEnrolled)
+        assertEquals(SessionState.SignedIn, phone.session.state.value)
     }
 
     @Test
-    fun `network-access is the estate's private host`() {
-        assertEquals("https://network-access.qits.wohlben.eu/", PeerTunnelClient.base("wohlben.eu").toString())
+    fun `signed out nothing is called`() {
+        phone.session.signOut()
+        estate.calls.clear()
+
+        assertEquals(RefreshOutcome.SKIPPED, phone.refresh())
+        assertEquals(0, estate.calls.size)
+    }
+
+    @Test
+    fun `without an enrollment nothing is called`() {
+        phone.store.clear()
+        estate.calls.clear()
+
+        assertEquals(RefreshOutcome.SKIPPED, phone.refresh())
+        assertEquals(0, estate.calls.size)
+    }
+
+    @Test
+    fun `the same tunnel, in another key order, changes nothing`() {
+        phone.store.save(Enrollment(Fixtures.PEER_ID, "pixel-8", Fixtures.nodesTunnelReordered(domain = FakeEstate.DOMAIN), Fixtures.PRIVATE_KEY))
+        val starts = estate.core.starts.get()
+
+        assertEquals(RefreshOutcome.UNCHANGED, phone.refresh())
+        assertEquals(starts, estate.core.starts.get())
+        assertEquals(Fixtures.nodesTunnelReordered(domain = FakeEstate.DOMAIN), phone.store.load()!!.tunnelJson)
+    }
+
+    @Test
+    fun `a removed device drops the enrollment`() {
+        estate.deviceRemoved = true
+
+        assertEquals(RefreshOutcome.REVOKED, phone.refresh())
+        assertEquals(1, revocations)
+        assertEquals(0, estate.count("GET ${FakeEstate.DEVICE}/connection"))
+    }
+
+    @Test
+    fun `no answer of the nodes but a removal ends anything`() {
+        for (answer in listOf(
+            404 to """{"code":"unknown-device"}""",
+            500 to "",
+            403 to "{}",
+            200 to "{}",
+            200 to Fixtures.device().replace(Fixtures.PEER_ID, "other"),
+        )) {
+            estate.overrides["GET ${FakeEstate.DEVICE}"] = answer
+            assertEquals(RefreshOutcome.FAILED, phone.refresh(), "$answer")
+        }
+        assertStays()
+    }
+
+    @Test
+    fun `a changed tunnel of the nodes is taken once it has worked`() {
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("other", FakeEstate.DOMAIN)
+        val portOf = estate.core.portOf
+        val dead = ConnectProxy(1).apply { silent = true }
+        estate.core.portOf = { if ("public.other" in it) dead.port else portOf(it) }
+
+        assertEquals(RefreshOutcome.FAILED, phone.refresh())
+        assertFalse("public.other" in phone.store.current()!!.tunnelJson)
+
+        // Not again at each round while the pause lasts; the tunnel in use stays up.
+        val starts = estate.core.starts.get()
+        now += 23.hours.inWholeMilliseconds
+        repeat(3) { assertEquals(RefreshOutcome.UNCHANGED, phone.refresh()) }
+        assertEquals(starts, estate.core.starts.get())
+
+        // Another changed config is tried at once.
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("third", FakeEstate.DOMAIN)
+        assertEquals(RefreshOutcome.UPDATED, phone.refresh())
+        assertTrue("public.third" in phone.store.current()!!.tunnelJson)
+
+        // After 24 hours, the previously refused config is tried again and succeeds.
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("other", FakeEstate.DOMAIN)
+        assertEquals(RefreshOutcome.FAILED, phone.refresh())
+        estate.core.portOf = portOf
+        now += 24.hours.inWholeMilliseconds
+        assertEquals(RefreshOutcome.UPDATED, phone.refresh())
+        assertTrue("public.other" in phone.store.current()!!.tunnelJson)
+        dead.close()
+    }
+
+    @Test
+    fun `a trial that fails with the current config silent too is no fault of the new one`() {
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("other", FakeEstate.DOMAIN)
+        val portOf = estate.core.portOf
+        estate.core.portOf = {
+            portOf(it).also {
+                estate.proxy.silent = true
+                estate.proxy.hangUp()
+            }
+        }
+        assertEquals(RefreshOutcome.FAILED, phone.refresh())
+
+        estate.core.portOf = portOf
+        estate.proxy.silent = false
+        assertEquals(RefreshOutcome.UPDATED, phone.refresh())
+    }
+
+    @Test
+    fun `a changed config is tried with the tunnel in use down, and no token is sent before one is up again`() {
+        phone.session.accessToken()
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("other", FakeEstate.DOMAIN)
+        val portOf = estate.core.portOf
+        val dead = ConnectProxy(1).apply { silent = true }
+        val besides = CopyOnWriteArrayList<Int>()
+        val early = CopyOnWriteArrayList<Int>()
+        for (works in listOf(false, true)) {
+            now += 24.hours.inWholeMilliseconds
+            var renewal: Thread? = null
+            val before = estate.count("POST /idp/token")
+            estate.core.portOf = { json ->
+                if ("public.other" in json && renewal == null) {
+                    // One server, one key: it would answer only the tunnel that called last.
+                    besides += estate.core.tunnels.count { it.isRunning }
+                    renewal = kotlin.concurrent.thread { phone.session.renewAfterRejection("access-1") }
+                    Thread.sleep(200)
+                }
+                early += estate.count("POST /idp/token") - before
+                if ("public.other" in json && !works) dead.port else portOf(json)
+            }
+
+            assertEquals(if (works) RefreshOutcome.UPDATED else RefreshOutcome.FAILED, phone.refresh())
+            renewal!!.join()
+
+            assertEquals(1, estate.count("POST /idp/token") - before)
+            assertEquals(works, "public.other" in phone.store.current()!!.tunnelJson)
+            assertEquals(1, estate.core.tunnels.count { it.isRunning })
+        }
+        assertEquals(listOf(0, 0), besides)
+        assertEquals(setOf(0), early.toSet())
+        assertStays()
+        dead.close()
+    }
+
+    @Test
+    fun `leaving the app ends the trial of a changed config`() {
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to Fixtures.nodesConnection("other", FakeEstate.DOMAIN)
+        val portOf = estate.core.portOf
+        estate.core.portOf = { json -> portOf(json).also { if ("public.other" in json) phone.tunnel.onStop(nobody) } }
+
+        assertEquals(RefreshOutcome.FAILED, phone.refresh())
+
+        assertFalse("public.other" in phone.store.current()!!.tunnelJson)
+        assertEquals(0, estate.core.tunnels.count { it.isRunning })
+    }
+
+    @Test
+    fun `a config that leads out of the platform is not tried`() {
+        val good = Fixtures.nodesConnection(domain = FakeEstate.DOMAIN)
+        val starts = estate.core.starts.get()
+        for ((right, wrong) in listOf(
+            "public.platform.nodes.example.test:27812" to "evil.example.org:53",
+            "10.231.0.0/16" to "8.0.0.0/8",
+        )) {
+            estate.overrides["GET ${FakeEstate.DEVICE}/connection"] = 200 to good.replace(right, wrong)
+            assertEquals(RefreshOutcome.FAILED, phone.refresh())
+        }
+        assertEquals(starts, estate.core.starts.get())
+    }
+
+    @Test
+    fun `in a Wi-Fi with the addresses of a route the phone does without it, and has it again elsewhere`() {
+        estate.overrides["GET ${FakeEstate.DEVICE}/connection"] =
+            200 to Fixtures.nodesConnection(domain = FakeEstate.DOMAIN).replace("\"10.231.0.0/16\"", "\"10.231.0.0/16\",\"192.168.0.0/16\"")
+        wifi = listOf("192.168.1.23/24")
+        assertEquals(RefreshOutcome.UNCHANGED, phone.refresh())
+
+        wifi = emptyList()
+        assertEquals(RefreshOutcome.UPDATED, phone.refresh())
+        assertTrue("192.168.0.0/16" in phone.store.current()!!.tunnelJson)
+
+        wifi = listOf("192.168.1.23/24")
+        assertEquals(RefreshOutcome.UPDATED, phone.refresh())
+        assertFalse("192.168.0.0/16" in phone.store.current()!!.tunnelJson)
+
+        // Behind this one is the DNS server: the config in use stays, and is not even interrupted.
+        wifi = listOf("10.231.5.9/24")
+        val starts = estate.core.starts.get()
+        assertEquals(RefreshOutcome.FAILED, phone.refresh())
+        assertEquals(starts, estate.core.starts.get())
+    }
+
+    @Test
+    fun `nodes is the estate's private host`() {
+        assertEquals("https://nodes.wohlben.eu/", NodesClient.base("wohlben.eu").toString())
     }
 
     @Test
     fun `it refreshes on every start and every interval while active, and stops when not`() = runBlocking {
-        val calls = AtomicInteger()
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                val body = if (request.url.encodedPath.endsWith("/tunnel")) {
-                    calls.incrementAndGet()
-                    Fixtures.tunnel()
-                } else {
-                    Fixtures.peer("ACTIVE")
-                }
-                return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build()
-            }
-        }
         val active = MutableStateFlow(false)
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val loopScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            scope.launch { refresher().keepCurrent(active, interval = 300.milliseconds) }
+            loopScope.launch { phone.refresher.keepCurrent(active, interval = 200.milliseconds) }
             Thread.sleep(200)
-            assertEquals(0, calls.get(), "nothing while the app is in the background")
+            assertEquals(0, estate.count("GET ${FakeEstate.DEVICE}"), "nothing while the app is in the background")
 
             active.value = true
-            Thread.sleep(150)
-            assertEquals(1, calls.get(), "at once on the start")
-            Thread.sleep(700)
-            assertTrue(calls.get() >= 3, "then every interval: ${calls.get()}")
+            Thread.sleep(300)
+            assertTrue(estate.count("GET ${FakeEstate.DEVICE}") >= 1, "at once on the start")
+            Thread.sleep(800)
+            assertTrue(estate.count("GET ${FakeEstate.DEVICE}") >= 3, "then every interval: ${estate.count("GET ${FakeEstate.DEVICE}")}")
 
             active.value = false
-            Thread.sleep(100)
-            val stopped = calls.get()
-            Thread.sleep(700)
-            assertEquals(stopped, calls.get(), "nothing once in the background")
+            Thread.sleep(200)
+            val stopped = estate.count("GET ${FakeEstate.DEVICE}")
+            Thread.sleep(600)
+            assertEquals(stopped, estate.count("GET ${FakeEstate.DEVICE}"), "nothing once in the background")
 
             active.value = true
-            Thread.sleep(150)
-            assertEquals(stopped + 1, calls.get(), "the next start refreshes at once")
-            assertEquals(0, restarts)
+            Thread.sleep(300)
+            assertTrue(estate.count("GET ${FakeEstate.DEVICE}") >= stopped + 1, "the next start refreshes at once")
         } finally {
-            scope.cancel()
+            loopScope.cancel()
         }
     }
 
     @Test
     fun `revoked drops the enrollment and the session and shows why`() {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val enrollerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         var unenrolled = 0
         val enroller = Enroller(
             domain = Fixtures.DOMAIN,
             keys = Fixtures.KEYS,
             redeem = RedeemClient(ApkStore.directClient(OkHttpClient())),
-            store = store,
-            scope = scope,
+            store = phone.store,
+            scope = enrollerScope,
             onEnrolled = {},
             onUnenrolled = { unenrolled++ },
         )
@@ -220,20 +338,21 @@ class TunnelRefresherTest {
         enroller.revoked()
 
         assertEquals(EnrollState.Failed(EnrollFailure.PeerRevoked), enroller.state.value)
-        assertFalse(store.isEnrolled)
+        assertFalse(phone.store.isEnrolled)
         assertEquals(1, unenrolled)
-        scope.cancel()
+        enrollerScope.cancel()
     }
 
     @Test
     fun `an enrollment the person gives up is dropped with its session`() {
+        val enrollerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         var unenrolled = 0
         val enroller = Enroller(
             domain = Fixtures.DOMAIN,
             keys = Fixtures.KEYS,
             redeem = RedeemClient(ApkStore.directClient(OkHttpClient())),
-            store = store,
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            store = phone.store,
+            scope = enrollerScope,
             onEnrolled = {},
             onUnenrolled = { unenrolled++ },
         )
@@ -242,7 +361,18 @@ class TunnelRefresherTest {
         enroller.forget()
 
         assertEquals(EnrollState.NotEnrolled, enroller.state.value)
-        assertFalse(store.isEnrolled)
+        assertFalse(phone.store.isEnrolled)
         assertEquals(1, unenrolled)
+        enrollerScope.cancel()
+    }
+
+    @Test
+    fun `neither the key nor a token is in the log`() {
+        assertEquals(RefreshOutcome.UNCHANGED, phone.refresh())
+        assertNull(logged.find { Fixtures.PRIVATE_KEY in it || "access-1" in it || "refresh-" in it })
+    }
+
+    private val nobody = object : androidx.lifecycle.LifecycleOwner {
+        override val lifecycle get() = error("unused")
     }
 }

@@ -343,7 +343,7 @@
               "domain": "example.test",
               "id": "00000000-0000-4000-8000-000000000001",
               "mtu": 1420,
-              "network": "qits-private",
+              "network": "nodes",
               "server": {
                 "allowedIps": [
                   "10.9.0.1/32"
@@ -412,6 +412,15 @@
               "matchers": [
                 {
                   "match": "integer"
+                }
+              ]
+            },
+            "$.connection.network": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "nodes|qits-private"
                 }
               ]
             },

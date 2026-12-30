@@ -27,9 +27,9 @@ sealed interface RedeemResult {
     /**
      * 201: the phone is connected. [tunnelJson] is the connection as `tunnel.Start` takes it
      * (`{peerId, tunnelIp, edge}`). [register]: the token is an invitation, and the person has no
-     * account yet. [nodes]: in the network of the nodes (qits-5348), not in the old one.
+     * account yet.
      */
-    data class Enrolled(val peerId: String, val tunnelJson: String, val register: Boolean, val nodes: Boolean = false) : RedeemResult
+    data class Enrolled(val peerId: String, val tunnelJson: String, val register: Boolean) : RedeemResult
 
     /** 201, but on a network this version of the app does not know. */
     data object UnknownNetwork : RedeemResult
@@ -106,7 +106,7 @@ class RedeemClient(private val client: OkHttpClient) {
         val answer = json.parseToJsonElement(text).jsonObject
         val connection = answer.getValue("connection").jsonObject
         val network = connection["network"]?.jsonPrimitive?.content
-        if (network != NETWORK && network != NODES) {
+        if (network != NODES) {
             RedeemResult.UnknownNetwork
         } else {
             val tunnel = TunnelJson.ofConnection(connection)
@@ -114,7 +114,6 @@ class RedeemClient(private val client: OkHttpClient) {
                 peerId = TunnelJson.peerId(tunnel),
                 tunnelJson = tunnel.toString(),
                 register = answer["next"]?.jsonObject?.get("step")?.jsonPrimitive?.content == "register",
-                nodes = network == NODES,
             )
         }
     } catch (e: SerializationException) {
@@ -138,10 +137,7 @@ class RedeemClient(private val client: OkHttpClient) {
         /** The header the public host reads a download key from (qits-5197). */
         const val KEY_HEADER = "Qits-Key"
 
-        /** qits-network-access' network, the one [TunnelRefresher] keeps current. */
-        const val NETWORK = "qits-private"
-
-        /** The network of the nodes (qits-5348), which [NodesMove] keeps current. */
+        /** The network of the nodes (qits-5348), which [TunnelRefresher] keeps current. */
         const val NODES = "nodes"
         private val JSON = "application/json".toMediaType()
     }
@@ -163,13 +159,13 @@ private class Ipv4Network(private val address: Long, val bits: Int) {
     }
 }
 
-/** The tunnel as the core takes it, `{peerId, tunnelIp, edge}`: network-access's own form. */
+/** The tunnel as the core takes it, `{peerId, tunnelIp, edge}`. */
 object TunnelJson {
     private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
     /**
      * The idp's `connection`, which names no service's form, as the tunnel. It has to be what
-     * network-access answers for the same peer, or the first refresh would restart the tunnel.
+     * `nodes-control` answers for the same device, or the first refresh would restart the tunnel.
      */
     fun ofConnection(connection: JsonObject): JsonObject {
         val server = requireNotNull(connection["server"]) { "server is missing" }.jsonObject

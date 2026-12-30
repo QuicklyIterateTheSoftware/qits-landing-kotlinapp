@@ -60,7 +60,7 @@ sealed interface EnrollFailure {
     data class Refused(val detail: String) : EnrollFailure
     data class Error(val message: String) : EnrollFailure
 
-    /** network-access revoked this phone's peer (or no longer knows it): enroll again. */
+    /** The nodes removed this phone's device: enroll again. */
     data object PeerRevoked : EnrollFailure
 }
 
@@ -69,7 +69,7 @@ sealed interface EnrollFailure {
  * pair, redeems the link's token with its public key and the name, seals the private key into [store],
  * and then tells the tunnel ([onEnrolled], the controller's `credentialsChanged`) so it comes up with
  * the new credentials. An invitation's token is kept, sealed too, until the person has registered with
- * it ([registered]). [revoked] undoes it when network-access no longer has the peer.
+ * it ([registered]). [revoked] undoes it when the nodes no longer have the device.
  * Neither the token nor the private key is ever logged.
  */
 class Enroller(
@@ -105,7 +105,7 @@ class Enroller(
     }
 
     /**
-     * network-access revoked the peer (the tunnel refresh found it so): drops the enrollment, then
+     * The nodes removed the device (the tunnel refresh found it so): drops the enrollment, then
      * [onUnenrolled] (drop the session, take the tunnel down), and the pane shows the link's field
      * with why.
      */
@@ -153,7 +153,7 @@ class Enroller(
                 store.joining(link.token) ?: keys.generate().also { store.saveJoining(link.token, it) }
             }
             val result = redeem.redeem(link, pair.publicKey, peerName).let {
-                if (it is RedeemResult.Enrolled && it.nodes) withinThePlatform(it) else it
+                if (it is RedeemResult.Enrolled) withinThePlatform(it) else it
             }
             when (result) {
                 // Not on TokenRefused: the public host says that too while its page is closed, and the
@@ -171,7 +171,6 @@ class Enroller(
                             Enrollment(
                                 result.peerId, peerName, result.tunnelJson, pair.privateKey,
                                 invitation = link.token.takeIf { result.register },
-                                nodesOnly = result.nodes,
                             ),
                         )
                         store.clearJoining()

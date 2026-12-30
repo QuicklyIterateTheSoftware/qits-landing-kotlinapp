@@ -10,7 +10,7 @@
     <string name="tunnel_up">Tunnel up (proxy port %1$d)</string>
     <string name="tunnel_failed">Tunnel failed: %1$s</string>
     <string name="enroll_title">Connect this phone</string>
-    <string name="enroll_explain">Scan the QR code of “Add device” on the Network access page, or paste the link that somebody sent you as an invitation. A link connects one device.</string>
+    <string name="enroll_explain">Scan the QR code of “Add device” on the web app, or paste the link that somebody sent you as an invitation. A link connects one device.</string>
     <string name="enroll_link">Link</string>
     <string name="enroll_scan">Scan QR code</string>
     <string name="enroll_name">Device name</string>
@@ -74,7 +74,7 @@
     <string name="error_refused_why">The platform refused this (HTTP %1$d): %2$s</string>
     <string name="error_failed">No answer from the platform: %1$s</string>
     <string name="edge_silent_title">The platform does not answer this phone</string>
-    <string name="edge_silent_explain">The phone may be offline, or it was removed on the network-access page. What it read before is no longer shown.</string>
+    <string name="edge_silent_explain">The phone may be offline, or it was removed from the network. What it read before is no longer shown.</string>
     <string name="edge_silent_trying">Trying…</string>
     <string name="edge_silent_enroll">Connect again</string>
     <string name="edge_silent_confirm_title">Give up this connection?</string>

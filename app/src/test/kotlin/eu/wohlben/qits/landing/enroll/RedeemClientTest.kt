@@ -28,12 +28,12 @@ class RedeemClientTest {
     private fun error(code: String) = """{"code":"$code","message":"why"}"""
 
     @Test
-    fun `a 201 enrolls with the tunnel that network-access answers for the same peer`() = runTest {
+    fun `a 201 enrolls with the tunnel that nodes answers for the same device`() = runTest {
         val result = assertInstanceOf(RedeemResult.Enrolled::class.java, redeem(201, Fixtures.connected()))
 
         assertEquals(Fixtures.PEER_ID, result.peerId)
         // Equal, or the first refresh would restart the tunnel.
-        assertEquals(Json.parseToJsonElement(Fixtures.tunnel()), Json.parseToJsonElement(result.tunnelJson))
+        assertEquals(Json.parseToJsonElement(Fixtures.nodesTunnel()), Json.parseToJsonElement(result.tunnelJson))
         assertFalse(result.register)
     }
 
@@ -81,6 +81,7 @@ class RedeemClientTest {
     @Test
     fun `a network this version does not know is not stored as a tunnel`() = runTest {
         assertEquals(RedeemResult.UnknownNetwork, redeem(201, Fixtures.connected(network = "another")))
+        assertEquals(RedeemResult.UnknownNetwork, redeem(201, Fixtures.connected(network = "qits-private")))
     }
 
     @Test
@@ -91,7 +92,6 @@ class RedeemClientTest {
 
         val joined = assertInstanceOf(RedeemResult.Enrolled::class.java, redeem(201, answer))
 
-        assertTrue(joined.nodes)
         assertEquals(Json.parseToJsonElement(Fixtures.nodesTunnel()), Json.parseToJsonElement(joined.tunnelJson))
         val refused = redeem(409, """{"code":"too-many-devices","message":"Remove one."}""")
         assertEquals(RedeemResult.BadRequest("Remove one."), refused)
@@ -147,8 +147,8 @@ class RedeemClientTest {
         for (body in listOf(
             "<html/>",
             "{}",
-            """{"connection":{"network":"qits-private"}}""",
-            Fixtures.connected().replace(":47812", ""),
+            """{"connection":{"network":"nodes"}}""",
+            Fixtures.connected().replace(":27812", ""),
             Fixtures.connected().replace(Fixtures.PEER_ID, "nope"),
         )) {
             val failed = assertInstanceOf(RedeemResult.Failed::class.java, redeem(201, body), body)

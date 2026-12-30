@@ -124,7 +124,7 @@ class AppOnDeviceTest {
             directory.deleteRecursively()
             PreviousRelease.deleteKeys()
         }
-        PreviousRelease.leave(directory, Fixtures.tunnel())
+        PreviousRelease.leave(directory, Fixtures.nodesTunnel(domain = FakeEstate.DOMAIN))
     }
 
     /**
@@ -155,7 +155,7 @@ class AppOnDeviceTest {
             PreviousRelease.files.forEach { File(context.noBackupFilesDir, it).delete() }
             PreviousRelease.deleteKeys()
         }
-        val tunnel = Fixtures.tunnel("127.0.0.1").replace("47812", "$port").replace("wohlben.eu", FakeEstate.DOMAIN)
+        val tunnel = Fixtures.nodesTunnel(domain = FakeEstate.DOMAIN).replace("public.platform.nodes.${FakeEstate.DOMAIN}", "127.0.0.1").replace("27812", "$port")
         PreviousRelease.leave(context.noBackupFilesDir, tunnel)
         return start()
     }
@@ -222,14 +222,14 @@ class AppOnDeviceTest {
         compose.onNodeWithText(TITLE).assertDoesNotExist()
     }
 
-    /** 3, while the edge still lets the phone through: network-access says REVOKED. */
+    /** 3, while the edge still lets the phone through: nodes-control says removed. */
     @Test
     fun aRevokedPhoneIsSignedOutAndShowsNothingFromBefore() {
         val app = startOverAnEstate()
         awaitText(TITLE)
 
         toBackground(app)
-        estate.peerStatus = "REVOKED"
+        estate.deviceRemoved = true
         toFront(app)
 
         awaitText(context.getString(R.string.enroll_failed_peer_revoked))
@@ -279,27 +279,6 @@ class AppOnDeviceTest {
         // This edge never answers, as for a phone that was removed: the real core says so.
         awaitText(context.getString(R.string.edge_silent_title), 40_000)
         assertEquals("silence ends no session", SessionState.SignedIn, app.session.state.value)
-    }
-
-    /** qits-5348: the entrance of the nodes opened, so the phone goes through them; nobody signs in again. */
-    @Test
-    fun aPhoneMovesToTheNodesAndStaysSignedIn() {
-        prepareEstate()
-        estate.entrance = true
-        val app = start<EstateApp>()
-
-        await("the phone goes through the nodes", 20_000) { app.enrollment.nodesWay()?.inUse == true }
-        await("the tunnel is up there") { app.tunnel.proxyPort == estate.nodesWay.port }
-        assertEquals(SessionState.SignedIn, app.session.state.value)
-        assertEquals(EnrollState.Enrolled(Fixtures.PEER_ID, "pixel-8"), app.enroller.state.value)
-
-        // The old entry goes, and the panes are read through the nodes.
-        toBackground(app)
-        estate.peerStatus = "REVOKED"
-        estate.proxy.silent = true
-        toFront(app)
-        awaitText(TITLE)
-        assertEquals(SessionState.SignedIn, app.session.state.value)
     }
 
     /** qits-5070: after an update the Phone tab says which version runs, until the person says OK. */
