@@ -260,9 +260,9 @@ idp ended the session). It never fails silently. A 403 (a bearer without a role 
 "The update failed: … HTTP 403".
 
 **The way back in.** A phone whose sign-in an old app broke cannot get the update that fixes it here.
-It gets the newest app from a new link of the idp: the page the link opens downloads it with the
-link's download key (`https://qits.public.<domain>[:port]/artifacts/public/apk/qits-landing-kotlinapp/latest?k=<key>`),
-opened on the phone, installs over the old app (same signing key, so enrollment and files stay);
+It gets the newest app from a new link of the idp: the `/connect` page (or `/idp/join/` on the
+private network) downloads it with the link's download key while the invitation is open, and opening
+the APK on the phone installs over the old app (same signing key, so enrollment and files stay);
 the person then signs in again, or connects with that link if the phone has to join again. Ask
 someone inside for the link ("Add device" on the Network access page).
 
@@ -367,9 +367,8 @@ with the release version as `versionName` and, as `versionCode`, the whole minut
 `app-release-unsigned.apk`, the archetype copies it to `app/build/outputs/apk/release/app-release.apk`,
 and the platform's `sign apk` step signs it with the estate's key before it goes to the apk store,
 from which `https://registry.qits.<domain>/artifacts/apk/qits-landing-kotlinapp/latest.json` serves
-the newest version to a signed-in phone ("Self-update"), and the public prefix
-`https://qits.public.<domain>[:port]/artifacts/public/apk/qits-landing-kotlinapp/latest` to a phone that
-has a link's key.
+the newest version to a signed-in phone ("Self-update"), and during an open invitation `qits-idp`
+serves it on `/connect` (and `/idp/join/` on the private network) to a phone that has a link's key.
 
 Pacts (consumer `qits-landing-kotlinapp`) go to `pacts/` at the repository root and are committed,
 then declared under `contracts.pacts` in `release.yml`.
