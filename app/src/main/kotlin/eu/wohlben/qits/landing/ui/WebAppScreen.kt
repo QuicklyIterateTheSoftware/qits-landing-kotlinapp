@@ -1,12 +1,15 @@
 package eu.wohlben.qits.landing.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -41,15 +44,18 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.web.HardenedWebChromeClient
 import eu.wohlben.qits.landing.web.NavigationAction
 import eu.wohlben.qits.landing.web.WebAddress
+import eu.wohlben.qits.landing.web.WebMicrophonePermissionCoordinator
 import eu.wohlben.qits.landing.web.WebProxy
 import eu.wohlben.qits.landing.web.WebSecurity
 import eu.wohlben.qits.landing.web.WebSession
@@ -104,7 +110,10 @@ fun WebAppScreen(
     val proxyPort = (tunnel as? TunnelController.State.Up)?.proxyPort
     val proxyReady = proxyPort != null && appliedPort == proxyPort
 
+    val context = LocalContext.current
     val host = remember { WebViewHost() }
+    val latestVisible by rememberUpdatedState(visible)
+    val latestContext by rememberUpdatedState(context)
     val latestOnUrlChanged by rememberUpdatedState(onUrlChanged)
     val latestOnBackToNative by rememberUpdatedState(onBackToNative)
     val latestOnWebViewChanged by rememberUpdatedState(onWebViewChanged)
@@ -113,8 +122,41 @@ fun WebAppScreen(
     var downloadUnsupported by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
 
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        host.micCoordinator?.onOsPermissionResult(granted)
+    }
+    val latestMicPermissionLauncher by rememberUpdatedState(micPermissionLauncher)
+    val micCoordinator = remember(domain, allowCleartextLocalhost) {
+        WebMicrophonePermissionCoordinator<PermissionRequest>(
+            domain = domain,
+            allowCleartextLocalhost = allowCleartextLocalhost,
+            isWebViewActive = { latestVisible && host.webView != null && !host.destroyedBySession },
+            hasOsPermission = {
+                ContextCompat.checkSelfPermission(latestContext, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+            },
+            requestOsPermission = {
+                try {
+                    latestMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    false
+                } catch (_: SecurityException) {
+                    false
+                } catch (_: IllegalStateException) {
+                    false
+                }
+            },
+            grant = { it.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) },
+            deny = { it.deny() },
+        ).also { host.micCoordinator = it }
+    }
+
     SideEffect {
         host.currentUrl = url
+        host.micCoordinator = micCoordinator
     }
 
     val fileChooserLauncher = rememberLauncherForActivityResult(
@@ -126,6 +168,7 @@ fun WebAppScreen(
     }
 
     fun destroyCurrentWebView() {
+        host.micCoordinator?.cancelPending()
         val view = host.webView ?: return
         host.webView = null
         host.isOnline = false
@@ -141,6 +184,13 @@ fun WebAppScreen(
         onDispose {
             pendingFileCallback?.onReceiveValue(null)
             pendingFileCallback = null
+            host.micCoordinator?.cancelPending()
+        }
+    }
+
+    DisposableEffect(micCoordinator) {
+        onDispose {
+            micCoordinator.cancelPending()
         }
     }
 
@@ -218,6 +268,7 @@ fun WebAppScreen(
                     onInDomainUrl = { latestOnUrlChanged(it) },
                     onRendererGone = { dead ->
                         if (dead === host.webView) {
+                            host.micCoordinator?.cancelPending()
                             host.webView = null
                             host.isOnline = false
                             host.lastOnlinePort = null
@@ -230,6 +281,23 @@ fun WebAppScreen(
                     },
                 )
                 webChromeClient = object : HardenedWebChromeClient() {
+                    override fun onPermissionRequest(request: PermissionRequest) {
+                        val coordinator = host.micCoordinator
+                        if (coordinator == null) {
+                            request.deny()
+                            return
+                        }
+                        coordinator.onPermissionRequest(
+                            request = request,
+                            origin = request.origin?.toString(),
+                            resources = request.resources?.toList().orEmpty(),
+                        )
+                    }
+
+                    override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                        host.micCoordinator?.onPermissionRequestCanceled(request)
+                    }
+
                     override fun onShowFileChooser(
                         webView: WebView,
                         filePathCallback: ValueCallback<Array<Uri>>,
@@ -350,6 +418,7 @@ private class WebViewHost {
     var currentUrl: String = ""
     var recreateGeneration: Int = 0
     var destroyedBySession: Boolean = false
+    var micCoordinator: WebMicrophonePermissionCoordinator<PermissionRequest>? = null
 }
 
 private class LandingWebViewClient(

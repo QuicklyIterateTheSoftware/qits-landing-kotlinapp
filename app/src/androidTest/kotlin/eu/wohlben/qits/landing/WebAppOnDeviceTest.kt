@@ -1,15 +1,19 @@
 package eu.wohlben.qits.landing
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -19,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
@@ -31,6 +36,7 @@ import eu.wohlben.qits.landing.ui.QitsTheme
 import eu.wohlben.qits.landing.ui.SignInScreen
 import eu.wohlben.qits.landing.ui.WebAppScreen
 import eu.wohlben.qits.landing.ui.extractFileChooserUris
+import eu.wohlben.qits.landing.web.HardenedWebChromeClient
 import eu.wohlben.qits.landing.web.NavigationAction
 import eu.wohlben.qits.landing.web.StoredPendingClear
 import eu.wohlben.qits.landing.web.WebAddress
@@ -180,6 +186,7 @@ class WebAppOnDeviceTest {
             assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, web.settings.mixedContentMode)
             assertFalse(web.settings.javaScriptCanOpenWindowsAutomatically)
             assertFalse(web.settings.supportMultipleWindows())
+            assertTrue(web.settings.mediaPlaybackRequiresUserGesture)
         }
 
         await("page stream, socket, and lost-socket connect") {
@@ -329,6 +336,176 @@ class WebAppOnDeviceTest {
         assertNull(extractFileChooserUris(Activity.RESULT_OK, multiFileOnly))
 
         assertNull(extractFileChooserUris(Activity.RESULT_CANCELED, singleContent))
+    }
+
+    @Test
+    fun webAppSupportsBlobAudioWorkletAndRestrictsMicrophonePermission() {
+        assumeTrue("WebView PROXY_OVERRIDE required", WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE))
+
+        val tunnelState = MutableStateFlow<TunnelController.State>(TunnelController.State.Stopped)
+        val webProxy = WebProxy(tunnelState, scope)
+        val door = openDoor("audio-test")
+        tunnelState.value = TunnelController.State.Up(door.port)
+        await("WebProxy applies audio-test door") { webProxy.appliedPort.value == door.port }
+
+        var showWeb by mutableStateOf(true)
+        var activeWebView: WebView? = null
+        compose.setContent {
+            QitsTheme {
+                if (showWeb) {
+                    WebAppScreen(
+                        domain = "localhost",
+                        url = "${site.web}/empty",
+                        navigateRequest = null,
+                        tunnelState = tunnelState,
+                        webProxy = webProxy,
+                        webSession = null,
+                        visible = true,
+                        onUrlChanged = {},
+                        onBackToNative = {},
+                        allowCleartextLocalhost = true,
+                        onWebViewChanged = { activeWebView = it },
+                    )
+                }
+            }
+        }
+
+        compose.waitUntil(WAIT) { activeWebView != null }
+        compose.waitForIdle()
+        val web = activeWebView!!
+
+        main {
+            assertFalse(web.settings.allowFileAccess)
+            assertFalse(web.settings.allowContentAccess)
+            assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, web.settings.mixedContentMode)
+            assertFalse(web.settings.javaScriptCanOpenWindowsAutomatically)
+            assertFalse(web.settings.supportMultipleWindows())
+            assertTrue(web.settings.mediaPlaybackRequiresUserGesture)
+        }
+
+        await("empty landing page loads") { js(web, "window.T ? 'yes' : ''") == "yes" }
+        assertEquals(site.web, js(web, "location.origin"))
+
+        // 1. AudioContext + blob URL AudioWorklet + AudioBufferSourceNode succeed inside hardened WebView.
+        val audioResult = ask(
+            web,
+            """
+            (async () => {
+              const ctx = new (window.AudioContext || window.webkitAudioContext)();
+              const code = "class QitsTestProcessor extends AudioWorkletProcessor { process() { return true; } } registerProcessor('qits-test-processor', QitsTestProcessor);";
+              const blob = new Blob([code], { type: 'application/javascript' });
+              const url = URL.createObjectURL(blob);
+              try {
+                await ctx.audioWorklet.addModule(url);
+                const workletNode = new AudioWorkletNode(ctx, 'qits-test-processor');
+                const buffer = ctx.createBuffer(1, 256, ctx.sampleRate);
+                const source = ctx.createBufferSource();
+                source.buffer = buffer;
+                source.connect(workletNode);
+                workletNode.connect(ctx.destination);
+                source.start(0);
+                return 'ok:' + (typeof workletNode.port === 'object');
+              } finally {
+                URL.revokeObjectURL(url);
+                ctx.close().catch(() => {});
+              }
+            })()
+            """.trimIndent(),
+        )
+        assertEquals("ok:true", audioResult)
+
+        // 2. With RECORD_AUDIO granted, WebAppScreen grants RESOURCE_AUDIO_CAPTURE strictly for site.web
+        //    and denies untrusted origins, disallowed/combined resources, and geolocation.
+        shell("pm grant ${activity.packageName} ${Manifest.permission.RECORD_AUDIO}")
+        assertEquals(
+            PackageManager.PERMISSION_GRANTED,
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO),
+        )
+
+        main {
+            val chromeClient = requireNotNull(web.webChromeClient)
+
+            val trustedAudio = RecordingPermissionRequest(site.web.toUri(), arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            chromeClient.onPermissionRequest(trustedAudio)
+            assertEquals(listOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE), trustedAudio.grantedResources)
+            assertFalse(trustedAudio.denied)
+
+            val trustedAudioSlash = RecordingPermissionRequest("${site.web}/".toUri(), arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            chromeClient.onPermissionRequest(trustedAudioSlash)
+            assertEquals(listOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE), trustedAudioSlash.grantedResources)
+            assertFalse(trustedAudioSlash.denied)
+
+            val untrustedOrigins = listOf(
+                site.idp,
+                "http://workspaces.qits.localhost:${site.port}",
+                "https://example.com",
+            )
+            for (origin in untrustedOrigins) {
+                val req = RecordingPermissionRequest(origin.toUri(), arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                chromeClient.onPermissionRequest(req)
+                assertNull("Expected no grant for $origin", req.grantedResources)
+                assertTrue("Expected denial for $origin", req.denied)
+            }
+
+            val disallowedResources = listOf(
+                arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE),
+                arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE, PermissionRequest.RESOURCE_VIDEO_CAPTURE),
+                arrayOf(PermissionRequest.RESOURCE_MIDI_SYSEX),
+                arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID),
+                emptyArray(),
+            )
+            for (resources in disallowedResources) {
+                val req = RecordingPermissionRequest(site.web.toUri(), resources)
+                chromeClient.onPermissionRequest(req)
+                assertNull("Expected no grant for ${resources.toList()}", req.grantedResources)
+                assertTrue("Expected denial for ${resources.toList()}", req.denied)
+            }
+
+            var geoAllowed: Boolean? = null
+            var geoRetained: Boolean? = null
+            chromeClient.onGeolocationPermissionsShowPrompt(site.web) { _, allow, retain ->
+                geoAllowed = allow
+                geoRetained = retain
+            }
+            assertEquals(false, geoAllowed)
+            assertEquals(false, geoRetained)
+
+            // 3. HardenedWebChromeClient (as used by SignInScreen) denies RESOURCE_AUDIO_CAPTURE
+            //    even for the trusted landing origin.
+            val signInChrome = HardenedWebChromeClient()
+            for (origin in listOf(site.web, "https://qits.localhost/")) {
+                val req = RecordingPermissionRequest(origin.toUri(), arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                signInChrome.onPermissionRequest(req)
+                assertNull("HardenedWebChromeClient must not grant for $origin", req.grantedResources)
+                assertTrue("HardenedWebChromeClient must deny for $origin", req.denied)
+            }
+        }
+
+        compose.runOnUiThread { showWeb = false }
+        compose.waitForIdle()
+        door.close()
+    }
+
+    private class RecordingPermissionRequest(
+        private val originUri: Uri,
+        private val requestedResources: Array<String>,
+    ) : PermissionRequest() {
+        var grantedResources: List<String>? = null
+            private set
+        var denied: Boolean = false
+            private set
+
+        override fun getOrigin(): Uri = originUri
+
+        override fun getResources(): Array<String> = requestedResources
+
+        override fun grant(resources: Array<out String>?) {
+            grantedResources = resources?.toList()
+        }
+
+        override fun deny() {
+            denied = true
+        }
     }
 
     private fun openDoor(name: String): WebAppTestSite.Door = site.Door(name).also { doorsToClose += it }

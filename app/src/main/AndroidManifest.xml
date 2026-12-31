@@ -17,6 +17,11 @@
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />
+    <!-- Voice Live in WebAppScreen: microphone capture on the trusted landing origin (qits-6071). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
 
     <application
         android:name=".QitsApp"

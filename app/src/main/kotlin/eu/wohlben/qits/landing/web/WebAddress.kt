@@ -91,6 +91,43 @@ object WebAddress {
         classify(url, domain, allowCleartextLocalhost) == NavigationAction.IN_APP
 
     /**
+     * Whether [origin] is the exact trusted platform landing origin (`https://qits.<domain>`,
+     * default HTTPS port 443, canonical root origin with no userinfo, path, query, or fragment).
+     *
+     * Unlike [isInDomain], this rejects the apex `<domain>` and every sibling or nested subdomain
+     * (`idp.qits.<domain>`, `workspaces.qits.<domain>`, `sub.qits.<domain>`).
+     *
+     * [allowCleartextLocalhost] is false in production and may be enabled only by instrumentation
+     * tests serving cleartext `http://qits.localhost:<port>` as a secure context without a custom CA.
+     */
+    fun isTrustedLandingOrigin(
+        origin: String,
+        domain: String,
+        allowCleartextLocalhost: Boolean = false,
+    ): Boolean {
+        val trimmed = origin.trim()
+        if (trimmed.isEmpty() || '\\' in trimmed) return false
+        if (trimmed.startsWith("http:///", ignoreCase = true) || trimmed.startsWith("https:///", ignoreCase = true)) {
+            return false
+        }
+        val normalizedDomain = normalizeDomain(domain)
+        if (normalizedDomain.isEmpty()) return false
+        val parsed = trimmed.toHttpUrlOrNull() ?: return false
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+        if (trimmed.substringAfter("://", "").substringBefore('/').contains('@')) return false
+        if (parsed.encodedPath != "/" || parsed.encodedQuery != null || parsed.encodedFragment != null) {
+            return false
+        }
+        val expectedHost = "qits.$normalizedDomain"
+        if (!parsed.host.equals(expectedHost, ignoreCase = true)) return false
+        return when (parsed.scheme) {
+            "https" -> parsed.port == 443
+            "http" -> allowCleartextLocalhost && normalizedDomain == "localhost"
+            else -> false
+        }
+    }
+
+    /**
      * Keeps only `content:` URIs returned by a file chooser (case-insensitive scheme),
      * dropping `file:` and any other scheme so a third-party picker cannot hand the WebView
      * a path to this app's own private files.

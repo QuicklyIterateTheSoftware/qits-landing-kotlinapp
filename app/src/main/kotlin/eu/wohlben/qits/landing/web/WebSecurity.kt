@@ -48,7 +48,12 @@ object WebSecurity {
     }
 }
 
-/** Base [WebChromeClient] that denies web permission and geolocation prompts. */
+/**
+ * Base [WebChromeClient] that denies web permission and geolocation prompts by default.
+ *
+ * `SignInScreen` uses this directly; `WebAppScreen` subclasses it to opt in solely to
+ * microphone capture on the exact trusted landing origin (qits-6071).
+ */
 open class HardenedWebChromeClient : WebChromeClient() {
     override fun onPermissionRequest(request: PermissionRequest) {
         request.deny()
@@ -56,5 +61,86 @@ open class HardenedWebChromeClient : WebChromeClient() {
 
     override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
         callback.invoke(origin, false, false)
+    }
+}
+
+/** Pure-Kotlin policy deciding which WebView permission requests may be granted (qits-6071). */
+object WebPermissionPolicy {
+    /**
+     * Returns true only when [origin] is the exact trusted landing origin for [domain] and every
+     * requested resource is [PermissionRequest.RESOURCE_AUDIO_CAPTURE].
+     */
+    fun isAudioCaptureAllowed(
+        origin: String?,
+        resources: List<String>,
+        domain: String,
+        allowCleartextLocalhost: Boolean = false,
+    ): Boolean {
+        if (origin == null) return false
+        if (!WebAddress.isTrustedLandingOrigin(origin, domain, allowCleartextLocalhost)) return false
+        return resources.isNotEmpty() && resources.all { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
+    }
+}
+
+/**
+ * Pure-Kotlin coordinator bridging WebView `onPermissionRequest` / `onPermissionRequestCanceled`
+ * with Android's runtime `RECORD_AUDIO` permission flow (qits-6071).
+ */
+class WebMicrophonePermissionCoordinator<T : Any>(
+    private val domain: String,
+    private val allowCleartextLocalhost: Boolean = false,
+    private val isWebViewActive: () -> Boolean,
+    private val hasOsPermission: () -> Boolean,
+    private val requestOsPermission: () -> Boolean,
+    private val grant: (T) -> Unit,
+    private val deny: (T) -> Unit,
+) {
+    private var pending: T? = null
+
+    fun onPermissionRequest(request: T, origin: String?, resources: List<String>) {
+        if (
+            !isWebViewActive() ||
+            !WebPermissionPolicy.isAudioCaptureAllowed(origin, resources, domain, allowCleartextLocalhost)
+        ) {
+            deny(request)
+            return
+        }
+        if (hasOsPermission()) {
+            grant(request)
+            return
+        }
+        val previous = pending
+        if (previous != null) {
+            pending = null
+            runCatching { deny(previous) }
+        }
+        pending = request
+        val launched = runCatching { requestOsPermission() }.getOrDefault(false)
+        if (!launched && pending === request) {
+            pending = null
+            runCatching { deny(request) }
+        }
+    }
+
+    fun onOsPermissionResult(granted: Boolean) {
+        val current = pending ?: return
+        pending = null
+        if (granted && isWebViewActive()) {
+            grant(current)
+        } else {
+            deny(current)
+        }
+    }
+
+    fun onPermissionRequestCanceled(request: T) {
+        if (pending === request) {
+            pending = null
+        }
+    }
+
+    fun cancelPending() {
+        val current = pending ?: return
+        pending = null
+        runCatching { deny(current) }
     }
 }
