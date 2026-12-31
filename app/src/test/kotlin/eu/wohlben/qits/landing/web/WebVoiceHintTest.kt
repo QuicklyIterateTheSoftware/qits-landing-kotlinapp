@@ -46,5 +46,25 @@ class WebVoiceHintTest {
         assertTrue(script.endsWith(suffix))
         val jsonLiteral = script.removePrefix(prefix).removeSuffix(suffix)
         assertEquals(nasty, Json.parseToJsonElement(jsonLiteral).jsonPrimitive.content)
+        assertEquals(nasty, Json.decodeFromString<String?>(jsonLiteral))
+    }
+
+    @Test
+    fun `preserves internal Unicode line separators while trimming trailing Unicode separators`() {
+        val internal = "agent-\"q\"\\</script>\u2028sep\u2029end"
+        val prefix = "(() => { const id = "
+        val suffix = "; window.__qitsNativeVoiceAgentId = id; " +
+            "window.dispatchEvent(new CustomEvent('qits:native-voice-agent', { detail: { agentId: id } })); })();"
+        val script = WebVoiceHint.script(internal)
+        val literal = script.removePrefix(prefix).removeSuffix(suffix)
+        assertEquals(internal, Json.decodeFromString<String?>(literal))
+        // Simulate Chromium WebView.evaluateJavascript JSON output (uppercase \u003C).
+        val chromiumJson = literal.replace("\\u003c", "\\u003C")
+        assertEquals(internal, Json.decodeFromString<String?>(chromiumJson))
+
+        // Trailing U+2028/U+2029 are Unicode whitespace and trimmed by String.trim().
+        val trailing = "agent-\"q\"</script>\u2028\u2029"
+        val trimmedLiteral = WebVoiceHint.script(trailing).removePrefix(prefix).removeSuffix(suffix)
+        assertEquals("agent-\"q\"</script>", Json.decodeFromString<String?>(trimmedLiteral))
     }
 }

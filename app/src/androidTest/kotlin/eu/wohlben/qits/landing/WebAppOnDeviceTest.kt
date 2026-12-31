@@ -49,6 +49,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -579,15 +580,15 @@ class WebAppOnDeviceTest {
         assertEquals("true", js(web, "String(T.events.length > 0 && T.events[T.events.length - 1] === null)"))
 
         // 4. Special characters / script tags / Unicode line separators evaluate safely without injection.
-        compose.runOnUiThread { activeVoiceAgentId = "agent-\"q\"</script>\u2028\u2029" }
+        // Keep U+2028/U+2029 internal because Kotlin's String.trim() strips Unicode separators at the ends.
+        val specialId = "agent-\"q\"\\</script>\u2028sep\u2029end"
+        compose.runOnUiThread { activeVoiceAgentId = specialId }
         compose.waitForIdle()
         await("escaped native voice hint propagates cleanly") {
-            js(
-                web,
-                "String(window.__qitsNativeVoiceAgentId === 'agent-\"q\"<\\/script>\\u2028\\u2029')",
-            ) == "true"
+            jsString(web, "window.__qitsNativeVoiceAgentId") == specialId
         }
         assertEquals("must not reload on special-char voice hint", "p1", js(web, "T.born"))
+        assertEquals(specialId, jsString(web, "T.events[T.events.length - 1]"))
 
         // 5. Navigating to untrusted site.idp never injects on load or on subsequent voice state changes.
         compose.runOnUiThread { activeVoiceAgentId = "agent-secret-1" }
@@ -710,6 +711,20 @@ class WebAppOnDeviceTest {
         }
         assertTrue("page did not answer to $script", answered.await(WAIT, TimeUnit.MILLISECONDS))
         return value
+    }
+
+    private fun jsString(web: WebView, script: String): String? {
+        var raw: String? = null
+        val answered = CountDownLatch(1)
+        main {
+            web.evaluateJavascript(script) {
+                raw = it
+                answered.countDown()
+            }
+        }
+        assertTrue("page did not answer to $script", answered.await(WAIT, TimeUnit.MILLISECONDS))
+        val json = raw?.takeIf { it.isNotEmpty() } ?: return null
+        return runCatching { Json.decodeFromString<String?>(json) }.getOrNull()
     }
 
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
