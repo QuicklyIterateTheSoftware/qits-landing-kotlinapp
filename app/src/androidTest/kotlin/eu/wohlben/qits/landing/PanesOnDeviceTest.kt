@@ -11,20 +11,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.core.content.edit
@@ -40,7 +44,13 @@ import eu.wohlben.qits.landing.enroll.FakeKeyWrapper
 import eu.wohlben.qits.landing.enroll.Fixtures
 import eu.wohlben.qits.landing.enroll.RedeemClient
 import eu.wohlben.qits.landing.panes.StoredPaneChoices
+import eu.wohlben.qits.landing.terminal.AnsiTerminalBuffer
+import eu.wohlben.qits.landing.terminal.TerminalAgentRef
+import eu.wohlben.qits.landing.terminal.TerminalConnectionStatus
+import eu.wohlben.qits.landing.terminal.TerminalStreamHandle
+import eu.wohlben.qits.landing.terminal.TerminalStreamState
 import eu.wohlben.qits.landing.tunnel.TunnelController
+import eu.wohlben.qits.landing.ui.AgentsScreen
 import eu.wohlben.qits.landing.ui.HomeScreen
 import eu.wohlben.qits.landing.ui.PanesScreen
 import eu.wohlben.qits.landing.ui.QitsTheme
@@ -93,7 +103,10 @@ class PanesOnDeviceTest {
 
     private fun click(text: String) = compose.onNodeWithText(text).performClick()
 
-    private fun showPanes(voice: VoiceLiveHandle? = null) {
+    private fun showPanes(
+        voice: VoiceLiveHandle? = null,
+        terminal: TerminalStreamHandle? = null,
+    ) {
         foreground()
         compose.setContent {
             QitsTheme {
@@ -103,6 +116,7 @@ class PanesOnDeviceTest {
                     foregrounds = foregrounds,
                     updateWaiting = false,
                     voice = voice,
+                    terminal = terminal,
                     requireMicrophonePermission = false,
                 ) { Home(SessionState.SignedIn) }
             }
@@ -330,30 +344,144 @@ class PanesOnDeviceTest {
         compose.onAllNodesWithText("Start Voice Live")[0].assertIsEnabled()
         compose.onNode(hasText("Start Voice Live") and isEnabled()).performClick()
 
-        // Persistent VoiceLiveBar appears with agent name, Mute, and Stop.
+        // On Agents tab: VoiceLiveBar appears with agent name, voice_bar_mic_toggle, and Stop (no Mute text button).
         awaitText("Voice Live")
-        compose.onNode(hasText("Mute") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithTag("voice_live_bar").assertIsDisplayed()
+        compose.onNodeWithTag("voice_bar_mic_toggle").assertIsDisplayed().assertContentDescriptionEquals("Mute")
+        compose.onNode(hasText("Mute") and hasClickAction()).assertDoesNotExist()
         compose.onNode(hasText("Stop") and hasClickAction()).assertIsDisplayed()
+        // Active voice microphone badge appears on Agents bottom-nav tab.
+        compose.onNodeWithTag("agents_nav_voice_badge").assertIsDisplayed().assertContentDescriptionEquals("Mute")
 
-        // Switch across Work, Release requests, Phone, and back to Agents: bar stays visible and active.
+        // Tapping voice_bar_mic_toggle toggles mute and updates both bar and bottom-nav badge.
+        compose.onNodeWithTag("voice_bar_mic_toggle").performClick()
+        awaitText("Voice Live · Muted")
+        compose.onNodeWithTag("voice_bar_mic_toggle").assertContentDescriptionEquals("Unmute")
+        compose.onNodeWithTag("agents_nav_voice_badge").assertContentDescriptionEquals("Unmute")
+
+        // Switch to Work: VoiceLiveBar is hidden, bottom-nav mic badge remains visible and toggles mute without switching tabs.
         compose.onNode(hasText("Work") and isSelectable()).performClick()
         awaitText("An empty range answers 500")
-        compose.onNode(hasText("Mute") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithTag("voice_live_bar").assertDoesNotExist()
+        compose.onNodeWithTag("agents_nav_voice_badge").assertIsDisplayed().assertContentDescriptionEquals("Unmute")
+        compose.onNodeWithTag("agents_nav_voice_badge").performClick()
+        compose.runOnIdle {
+            assertEquals(false, (voice.state.value as VoiceLiveState.Live).muted)
+        }
+        compose.onNodeWithTag("agents_nav_voice_badge").assertContentDescriptionEquals("Mute")
+        // Still on Work tab after tapping the mic badge.
+        compose.onNodeWithText("An empty range answers 500").assertIsDisplayed()
 
+        // Switch to Release requests and Phone: VoiceLiveBar stays hidden while badge stays visible.
         compose.onNode(hasText("Release requests") and isSelectable()).performClick()
         awaitText("demo-service")
-        compose.onNode(hasText("Mute") and hasClickAction()).performClick()
-        awaitText("Voice Live · Muted")
-        compose.onNode(hasText("Unmute") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithTag("voice_live_bar").assertDoesNotExist()
+        compose.onNodeWithTag("agents_nav_voice_badge").assertIsDisplayed()
 
         compose.onNode(hasText("Phone") and isSelectable()).performClick()
-        compose.onNode(hasText("Unmute") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithTag("voice_live_bar").assertDoesNotExist()
+        compose.onNodeWithTag("agents_nav_voice_badge").assertIsDisplayed()
 
-        // Stop tears down Voice Live and hides the persistent bar.
+        // Tapping Agents tab selects Agents normally and restores VoiceLiveBar; Stop ends Voice Live and hides bar + badge.
+        compose.onNode(hasText("Agents") and isSelectable()).performClick()
+        compose.onNodeWithTag("voice_live_bar").assertIsDisplayed()
         compose.onNode(hasText("Stop") and hasClickAction()).performClick()
-        compose.waitUntilDoesNotExist(hasText("Unmute"), WAIT)
+        compose.waitUntilDoesNotExist(hasTestTag("voice_live_bar"), WAIT)
+        compose.onNodeWithTag("agents_nav_voice_badge").assertDoesNotExist()
         assertEquals(VoiceLiveState.Idle, voice.state.value)
         assertEquals(1, voice.stops)
+    }
+
+    @Test
+    fun nativeTerminalStreamsAnsiPausesAutoFollowAndSurvivesTabSwitchesWithoutInterruptingVoice() {
+        val voice = StubVoiceLiveHandle()
+        val terminal = StubTerminalStreamHandle()
+        showPanes(voice = voice, terminal = terminal)
+
+        compose.onNode(hasText("Agents") and isSelectable()).performClick()
+        awaitText("1/2 demo-4 Fix empty ranges")
+        awaitText("other-9")
+
+        // Terminal is enabled on running AGY & CLAUDE agents, disabled on stopped agent.
+        val terminalButtons = compose.onAllNodesWithText("Terminal")
+        terminalButtons[0].assertIsEnabled()
+        terminalButtons[1].assertIsEnabled()
+
+        // Open native terminal on running CLAUDE agent (no WebView).
+        terminalButtons[1].performClick()
+        compose.waitUntil(WAIT) { terminal.attachedAgents.size == 1 }
+        assertEquals("00000000-0000-4000-8000-0000000000a2", terminal.attachedAgents.last().agentId)
+        compose.onNodeWithTag("native_terminal_pane").assertIsDisplayed()
+
+        // Stream ANSI lines (enough to scroll) and verify rendered text without escape codes.
+        compose.runOnIdle {
+            val payload = (1..60).joinToString("\r\n") { i -> "\u001b[32mline-$i-output\u001b[0m" }
+            terminal.emit(payload)
+        }
+        awaitText("line-60-output")
+        compose.onNodeWithTag("terminal_jump_to_bottom").assertDoesNotExist()
+
+        // Scroll up to top -> pauses auto-follow and surfaces Jump to bottom control.
+        compose.onNodeWithTag("terminal_output").performScrollToIndex(0)
+        compose.waitUntilAtLeastOneExists(hasTestTag("terminal_jump_to_bottom"), WAIT)
+
+        // New output while scrolled up does not yank user away from top until Jump to bottom is clicked.
+        compose.runOnIdle { terminal.emit("\r\n\u001b[33mline-61-tail\u001b[0m") }
+        compose.onNodeWithTag("terminal_jump_to_bottom").assertIsDisplayed().performClick()
+        awaitText("line-61-tail")
+        compose.waitUntilDoesNotExist(hasTestTag("terminal_jump_to_bottom"), WAIT)
+
+        // Start Voice Live on AGY agent -> auto-opens terminal for that agent.
+        compose.onNode(hasText("Start Voice Live") and isEnabled()).performClick()
+        compose.waitUntil(WAIT) { terminal.attachedAgents.lastOrNull()?.agentId == "00000000-0000-4000-8000-0000000000a1" }
+        assertTrue(voice.state.value.isActive)
+
+        // Switching to Work tab detaches terminal socket without interrupting active Voice Live.
+        val detachesBeforeTabSwitch = terminal.detaches
+        compose.onNode(hasText("Work") and isSelectable()).performClick()
+        awaitText("An empty range answers 500")
+        compose.waitUntil(WAIT) { terminal.detaches > detachesBeforeTabSwitch }
+        assertTrue(voice.state.value.isActive)
+        assertEquals(0, voice.stops)
+
+        // Returning to Agents tab re-attaches terminal automatically while Voice Live stays active.
+        val attachesBeforeReturn = terminal.attachedAgents.size
+        compose.onNode(hasText("Agents") and isSelectable()).performClick()
+        compose.waitUntil(WAIT) { terminal.attachedAgents.size > attachesBeforeReturn }
+        compose.onNodeWithTag("native_terminal_pane").assertIsDisplayed()
+        assertTrue(voice.state.value.isActive)
+
+        // Closing terminal hides pane without interrupting Voice Live.
+        compose.onNodeWithTag("terminal_close").performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("native_terminal_pane"), WAIT)
+        assertTrue(voice.state.value.isActive)
+        assertEquals(0, voice.stops)
+    }
+
+    @Test
+    fun agentsScreenKeepsOpenInWebFallbackIntact() {
+        foreground()
+        estate.panes.loadAgents()
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            QitsTheme {
+                AgentsScreen(
+                    panes = estate.panes,
+                    voiceState = VoiceLiveState.Idle,
+                    permissionNotice = null,
+                    onRetry = estate.panes::loadAgents,
+                    onStartVoice = {},
+                    onStopVoice = {},
+                    onOpenInWeb = { opened += it.agentId },
+                    onOpenTerminal = {},
+                )
+            }
+        }
+        awaitText("1/2 demo-4 Fix empty ranges")
+        compose.onAllNodesWithText("Open in Web")[0].assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("00000000-0000-4000-8000-0000000000a1"), opened)
+        }
     }
 
     @Test
@@ -398,6 +526,50 @@ class PanesOnDeviceTest {
 
         override fun dismissError() {
             if (_state.value is VoiceLiveState.Error) _state.value = VoiceLiveState.Idle
+        }
+    }
+
+    private class StubTerminalStreamHandle : TerminalStreamHandle {
+        private val buffer = AnsiTerminalBuffer()
+        private val _state = MutableStateFlow(TerminalStreamState())
+        override val state: StateFlow<TerminalStreamState> = _state.asStateFlow()
+        val attachedAgents = mutableListOf<TerminalAgentRef>()
+        var detaches = 0
+        var reconnects = 0
+        private var revision = 0L
+
+        override fun attach(agent: TerminalAgentRef) {
+            attachedAgents += agent
+            buffer.reset()
+            revision++
+            _state.value = TerminalStreamState(
+                agent = agent,
+                status = TerminalConnectionStatus.Live,
+                lines = emptyList(),
+                revision = revision,
+            )
+        }
+
+        override fun detach() {
+            detaches++
+            buffer.reset()
+            revision++
+            _state.value = TerminalStreamState(revision = revision)
+        }
+
+        override fun reconnect() {
+            reconnects++
+            val agent = _state.value.agent ?: return
+            attach(agent)
+        }
+
+        fun emit(ansiText: String) {
+            buffer.feed(ansiText)
+            revision++
+            _state.value = _state.value.copy(
+                lines = buffer.snapshot(),
+                revision = revision,
+            )
         }
     }
 

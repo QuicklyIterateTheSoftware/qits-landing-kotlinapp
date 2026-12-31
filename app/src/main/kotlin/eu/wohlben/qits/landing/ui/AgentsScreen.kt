@@ -1,7 +1,9 @@
 package eu.wohlben.qits.landing.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,10 +28,13 @@ import androidx.compose.ui.unit.dp
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.agents.AgentSummary
 import eu.wohlben.qits.landing.panes.Panes
+import eu.wohlben.qits.landing.terminal.TerminalAgentRef
+import eu.wohlben.qits.landing.terminal.TerminalStreamState
 import eu.wohlben.qits.landing.voice.VoiceLiveState
 
 /**
- * Active agents across all projects with native Voice Live start/stop controls (qits-6084).
+ * Active agents across all projects with native Voice Live controls (qits-6084) and native
+ * read-only streaming terminal view (qits-6085, no WebView).
  */
 @Composable
 fun AgentsScreen(
@@ -39,6 +45,11 @@ fun AgentsScreen(
     onStartVoice: (AgentSummary) -> Unit,
     onStopVoice: () -> Unit,
     onOpenInWeb: ((AgentSummary) -> Unit)? = null,
+    selectedTerminalAgent: TerminalAgentRef? = null,
+    terminalState: TerminalStreamState? = null,
+    onOpenTerminal: ((AgentSummary) -> Unit)? = null,
+    onCloseTerminal: () -> Unit = {},
+    onReconnectTerminal: () -> Unit = {},
 ) {
     val agents by panes.agents.collectAsState()
     val activeVoiceAgentId = when (voiceState) {
@@ -46,6 +57,7 @@ fun AgentsScreen(
         is VoiceLiveState.Live -> voiceState.agent.agentId
         else -> null
     }
+    val terminalOpen = selectedTerminalAgent != null && terminalState != null
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -62,22 +74,45 @@ fun AgentsScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-        LoadedPane(agents, onRetry) { listed ->
-            if (listed.isEmpty()) {
-                EmptyNote(stringResource(R.string.agents_none))
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(listed, key = { it.agentId }) { agent ->
-                        AgentRow(
-                            agent = agent,
-                            voiceActiveForAgent = activeVoiceAgentId == agent.agentId,
-                            onStartVoice = { onStartVoice(agent) },
-                            onStopVoice = onStopVoice,
-                            onOpenInWeb = onOpenInWeb?.let { open -> { open(agent) } },
-                        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(if (terminalOpen) 0.42f else 1f),
+        ) {
+            LoadedPane(agents, onRetry) { listed ->
+                if (listed.isEmpty()) {
+                    EmptyNote(stringResource(R.string.agents_none))
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(listed, key = { it.agentId }) { agent ->
+                            val isTerminalOpenForAgent = selectedTerminalAgent?.agentId == agent.agentId
+                            AgentRow(
+                                agent = agent,
+                                voiceActiveForAgent = activeVoiceAgentId == agent.agentId,
+                                terminalOpenForAgent = isTerminalOpenForAgent,
+                                onStartVoice = { onStartVoice(agent) },
+                                onStopVoice = onStopVoice,
+                                onToggleTerminal = onOpenTerminal?.let { open ->
+                                    {
+                                        if (isTerminalOpenForAgent) onCloseTerminal() else open(agent)
+                                    }
+                                },
+                                onOpenInWeb = onOpenInWeb?.let { open -> { open(agent) } },
+                            )
+                        }
                     }
                 }
             }
+        }
+        if (terminalOpen) {
+            HorizontalDivider()
+            NativeTerminalPane(
+                state = terminalState,
+                title = selectedTerminalAgent.title,
+                onReconnect = onReconnectTerminal,
+                onClose = onCloseTerminal,
+                modifier = Modifier.fillMaxWidth().weight(0.58f),
+            )
         }
     }
 }
@@ -86,8 +121,10 @@ fun AgentsScreen(
 private fun AgentRow(
     agent: AgentSummary,
     voiceActiveForAgent: Boolean,
+    terminalOpenForAgent: Boolean,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
+    onToggleTerminal: (() -> Unit)?,
     onOpenInWeb: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -130,10 +167,10 @@ private fun AgentRow(
                 if (!agent.supportsVoiceLive && !voiceActiveForAgent) {
                     Quiet(disabledVoiceReason(agent))
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (voiceActiveForAgent) {
                         FilledTonalButton(onClick = onStopVoice) {
@@ -145,6 +182,20 @@ private fun AgentRow(
                             enabled = agent.supportsVoiceLive,
                         ) {
                             Text(stringResource(R.string.voice_start))
+                        }
+                    }
+                    onToggleTerminal?.let { toggle ->
+                        if (terminalOpenForAgent) {
+                            FilledTonalButton(onClick = toggle) {
+                                Text(stringResource(R.string.terminal_hide))
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = toggle,
+                                enabled = agent.supportsTerminal,
+                            ) {
+                                Text(stringResource(R.string.terminal_open))
+                            }
                         }
                     }
                     onOpenInWeb?.let { open ->
