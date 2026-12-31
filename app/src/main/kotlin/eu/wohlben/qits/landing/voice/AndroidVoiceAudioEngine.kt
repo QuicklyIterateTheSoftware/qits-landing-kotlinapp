@@ -11,11 +11,13 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
 import android.os.Build
 import android.os.Process
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
@@ -26,7 +28,7 @@ import kotlin.concurrent.write
 /**
  * Native Android audio engine for Voice Live (qits-6084):
  * - Capture: `AudioRecord(VOICE_COMMUNICATION, 16 kHz mono PCM16)` emitting 320-sample (640-byte)
- *   chunks with hardware `AcousticEchoCanceler` and `NoiseSuppressor` when available.
+ *   chunks with hardware `AcousticEchoCanceler` and `AutomaticGainControl` when available.
  * - Playback: `AudioTrack(USAGE_VOICE_COMMUNICATION, CONTENT_TYPE_SPEECH, MODE_STREAM, LOW_LATENCY)`
  *   at the negotiated `JETSKI-AUDIO/1` rate on a dedicated playback thread, with instant barge-in
  *   clear (`pause(); flush(); play()`).
@@ -48,8 +50,7 @@ class AndroidVoiceAudioEngine(
     private var previousSpeakerphoneOn = false
 
     private var audioRecord: AudioRecord? = null
-    private var echoCanceler: AcousticEchoCanceler? = null
-    private var noiseSuppressor: NoiseSuppressor? = null
+    private var captureEffects: VoiceCaptureEffects? = null
     private var captureThread: Thread? = null
 
     private val trackRwLock = ReentrantReadWriteLock()
@@ -75,10 +76,7 @@ class AndroidVoiceAudioEngine(
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
             )
-            if (minBuf <= 0) {
-                throw IllegalStateException("AudioRecord does not support 16 kHz mono PCM16.")
-            }
-            val bufferSize = maxOf(minBuf * 2, AudioBridgeProtocol.MIC_CHUNK_BYTES * 8)
+            val bufferSize = computeMicBufferSizeBytes(minBuf)
             val record = AudioRecord.Builder()
                 .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
                 .setAudioFormat(
@@ -97,17 +95,11 @@ class AndroidVoiceAudioEngine(
             }
             audioRecord = record
 
-            val sessionId = record.audioSessionId
-            if (AcousticEchoCanceler.isAvailable()) {
-                echoCanceler = runCatching {
-                    AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
-                }.getOrNull()
-            }
-            if (NoiseSuppressor.isAvailable()) {
-                noiseSuppressor = runCatching {
-                    NoiseSuppressor.create(sessionId)?.apply { enabled = true }
-                }.getOrNull()
-            }
+            captureEffects = VoiceCaptureEffects.attach(
+                sessionId = record.audioSessionId,
+                factory = AndroidVoiceCaptureEffectFactory,
+                log = log,
+            )
 
             record.startRecording()
 
@@ -242,10 +234,8 @@ class AndroidVoiceAudioEngine(
             releaseTrackLocked()
         }
 
-        echoCanceler?.let { runCatching { it.release() } }
-        echoCanceler = null
-        noiseSuppressor?.let { runCatching { it.release() } }
-        noiseSuppressor = null
+        captureEffects?.release()
+        captureEffects = null
         audioRecord?.let { runCatching { it.release() } }
         audioRecord = null
 
@@ -253,28 +243,14 @@ class AndroidVoiceAudioEngine(
     }
 
     private fun captureLoop(record: AudioRecord, onMicFrame: (ByteArray) -> Unit) {
-        val chunk = ByteArray(AudioBridgeProtocol.MIC_CHUNK_BYTES)
-        var filled = 0
-        while (!stopped.get()) {
-            val read = try {
-                record.read(chunk, filled, chunk.size - filled)
-            } catch (e: Exception) {
-                log("voice: AudioRecord.read failed: ${e.message}")
-                break
-            }
-            if (read < 0) {
-                if (!stopped.get()) log("voice: AudioRecord.read error $read")
-                break
-            }
-            if (read == 0) continue
-            filled += read
-            if (filled == chunk.size) {
-                filled = 0
-                if (!stopped.get()) {
-                    onMicFrame(chunk.copyOf())
-                }
-            }
-        }
+        pumpMicCapture(
+            isStopped = { stopped.get() },
+            readInto = { buffer, offset, length ->
+                record.read(buffer, offset, length, AudioRecord.READ_BLOCKING)
+            },
+            onMicFrame = onMicFrame,
+            log = log,
+        )
     }
 
     private fun playbackLoop() {
@@ -400,5 +376,173 @@ class AndroidVoiceAudioEngine(
     private companion object {
         const val MAX_QUEUED_CHUNKS = 200
         const val WRITE_SLICE_BYTES = 1920 // 40 ms at 24 kHz mono PCM16
+    }
+}
+
+internal interface VoiceCaptureEffect {
+    fun setEnabled(enabled: Boolean): Int
+    fun release()
+}
+
+internal interface VoiceCaptureEffectFactory {
+    fun isAecAvailable(): Boolean
+    fun createAec(audioSessionId: Int): VoiceCaptureEffect?
+    fun isAgcAvailable(): Boolean
+    fun createAgc(audioSessionId: Int): VoiceCaptureEffect?
+}
+
+internal object AndroidVoiceCaptureEffectFactory : VoiceCaptureEffectFactory {
+    override fun isAecAvailable(): Boolean = AcousticEchoCanceler.isAvailable()
+
+    override fun createAec(audioSessionId: Int): VoiceCaptureEffect? =
+        AcousticEchoCanceler.create(audioSessionId)?.asVoiceCaptureEffect()
+
+    override fun isAgcAvailable(): Boolean = AutomaticGainControl.isAvailable()
+
+    override fun createAgc(audioSessionId: Int): VoiceCaptureEffect? =
+        AutomaticGainControl.create(audioSessionId)?.asVoiceCaptureEffect()
+
+    private fun AudioEffect.asVoiceCaptureEffect(): VoiceCaptureEffect =
+        object : VoiceCaptureEffect {
+            override fun setEnabled(enabled: Boolean): Int = this@asVoiceCaptureEffect.setEnabled(enabled)
+            override fun release() = this@asVoiceCaptureEffect.release()
+        }
+}
+
+internal class VoiceCaptureEffects private constructor(
+    echoCanceler: VoiceCaptureEffect?,
+    automaticGainControl: VoiceCaptureEffect?,
+    private val log: (String) -> Unit,
+) {
+    private val echoCancelerRef = AtomicReference(echoCanceler)
+    private val automaticGainControlRef = AtomicReference(automaticGainControl)
+
+    val hasEchoCanceler: Boolean get() = echoCancelerRef.get() != null
+    val hasAutomaticGainControl: Boolean get() = automaticGainControlRef.get() != null
+
+    fun release() {
+        echoCancelerRef.getAndSet(null)?.let { effect ->
+            runCatching { effect.release() }.onFailure { e ->
+                log("voice: AcousticEchoCanceler.release failed: ${e.message}")
+            }
+        }
+        automaticGainControlRef.getAndSet(null)?.let { effect ->
+            runCatching { effect.release() }.onFailure { e ->
+                log("voice: AutomaticGainControl.release failed: ${e.message}")
+            }
+        }
+    }
+
+    companion object {
+        // Matches android.media.audiofx.AudioEffect.SUCCESS without touching Android stubs in JVM tests.
+        private const val EFFECT_SUCCESS = 0
+
+        fun attach(
+            sessionId: Int,
+            factory: VoiceCaptureEffectFactory = AndroidVoiceCaptureEffectFactory,
+            log: (String) -> Unit = {},
+        ): VoiceCaptureEffects {
+            val aec = attachOne(
+                name = "AcousticEchoCanceler",
+                isAvailable = factory::isAecAvailable,
+                create = { factory.createAec(sessionId) },
+                log = log,
+            )
+            val agc = attachOne(
+                name = "AutomaticGainControl",
+                isAvailable = factory::isAgcAvailable,
+                create = { factory.createAgc(sessionId) },
+                log = log,
+            )
+            return VoiceCaptureEffects(
+                echoCanceler = aec,
+                automaticGainControl = agc,
+                log = log,
+            )
+        }
+
+        private fun attachOne(
+            name: String,
+            isAvailable: () -> Boolean,
+            create: () -> VoiceCaptureEffect?,
+            log: (String) -> Unit,
+        ): VoiceCaptureEffect? {
+            val available = try {
+                isAvailable()
+            } catch (e: Exception) {
+                log("voice: $name.isAvailable failed: ${e.message}")
+                return null
+            }
+            if (!available) return null
+
+            val effect = try {
+                create()
+            } catch (e: Exception) {
+                log("voice: $name.create failed: ${e.message}")
+                return null
+            }
+            if (effect == null) {
+                log("voice: $name.create returned null")
+                return null
+            }
+
+            val status = try {
+                effect.setEnabled(true)
+            } catch (e: Exception) {
+                runCatching { effect.release() }
+                log("voice: $name.setEnabled failed: ${e.message}")
+                return null
+            }
+            if (status != EFFECT_SUCCESS) {
+                runCatching { effect.release() }
+                log("voice: $name.setEnabled returned $status")
+                return null
+            }
+            return effect
+        }
+    }
+}
+
+internal fun computeMicBufferSizeBytes(
+    minBufferSize: Int,
+    chunkBytes: Int = AudioBridgeProtocol.MIC_CHUNK_BYTES,
+): Int {
+    if (minBufferSize <= 0) {
+        throw IllegalStateException("AudioRecord does not support 16 kHz mono PCM16.")
+    }
+    require(chunkBytes > 0) { "chunkBytes must be positive, got $chunkBytes" }
+    val raw = maxOf(minBufferSize * 2, chunkBytes * 8)
+    return if ((raw and 1) == 0) raw else raw + 1
+}
+
+internal fun pumpMicCapture(
+    isStopped: () -> Boolean,
+    readInto: (buffer: ByteArray, offset: Int, length: Int) -> Int,
+    onMicFrame: (ByteArray) -> Unit,
+    log: (String) -> Unit = {},
+    chunkBytes: Int = AudioBridgeProtocol.MIC_CHUNK_BYTES,
+) {
+    require(chunkBytes > 0) { "chunkBytes must be positive, got $chunkBytes" }
+    val chunk = ByteArray(chunkBytes)
+    var filled = 0
+    while (!isStopped()) {
+        val read = try {
+            readInto(chunk, filled, chunk.size - filled)
+        } catch (e: Exception) {
+            if (!isStopped()) log("voice: AudioRecord.read failed: ${e.message}")
+            break
+        }
+        if (read < 0) {
+            if (!isStopped()) log("voice: AudioRecord.read error $read")
+            break
+        }
+        if (read == 0) continue
+        filled += read
+        if (filled == chunk.size) {
+            filled = 0
+            if (!isStopped()) {
+                onMicFrame(chunk.copyOf())
+            }
+        }
     }
 }
