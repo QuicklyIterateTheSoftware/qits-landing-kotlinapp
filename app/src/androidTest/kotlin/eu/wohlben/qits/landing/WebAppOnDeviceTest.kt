@@ -414,7 +414,14 @@ class WebAppOnDeviceTest {
         )
         assertEquals("ok:true", audioResult)
 
-        // 2. With RECORD_AUDIO granted, WebAppScreen grants RESOURCE_AUDIO_CAPTURE strictly for site.web
+        // 2. MODIFY_AUDIO_SETTINGS is a normal install-time permission (qits-6082); verify it is
+        //    already granted without any runtime prompt or pm grant.
+        assertEquals(
+            PackageManager.PERMISSION_GRANTED,
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.MODIFY_AUDIO_SETTINGS),
+        )
+
+        // 3. With RECORD_AUDIO granted, WebAppScreen grants RESOURCE_AUDIO_CAPTURE strictly for site.web
         //    and denies untrusted origins, disallowed/combined resources, and geolocation.
         shell("pm grant ${activity.packageName} ${Manifest.permission.RECORD_AUDIO}")
         assertEquals(
@@ -470,7 +477,7 @@ class WebAppOnDeviceTest {
             assertEquals(false, geoAllowed)
             assertEquals(false, geoRetained)
 
-            // 3. HardenedWebChromeClient (as used by SignInScreen) denies RESOURCE_AUDIO_CAPTURE
+            // 4. HardenedWebChromeClient (as used by SignInScreen) denies RESOURCE_AUDIO_CAPTURE
             //    even for the trusted landing origin.
             val signInChrome = HardenedWebChromeClient()
             for (origin in listOf(site.web, "https://qits.localhost/")) {

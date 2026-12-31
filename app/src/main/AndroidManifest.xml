@@ -19,6 +19,9 @@
         android:required="false" />
     <!-- Voice Live in WebAppScreen: microphone capture on the trusted landing origin (qits-6071). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Chromium AudioManagerAndroid requires MODIFY_AUDIO_SETTINGS alongside RECORD_AUDIO to enter
+         communication mode and open WebView getUserMedia audio capture. Granted at install (qits-6082). -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="false" />

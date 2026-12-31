@@ -5,6 +5,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 class WebSecurityTest {
 
@@ -312,5 +315,27 @@ class WebSecurityTest {
 
         assertTrue(granted.isEmpty())
         assertEquals(listOf(req), denied)
+    }
+
+    @Test
+    fun `manifest declares microphone and audio settings permissions without unexpected dangerous permissions`() {
+        val manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
+        val nodes = manifest.getElementsByTagName("uses-permission")
+        val permissions = (0 until nodes.length).map { (nodes.item(it) as Element).getAttribute("android:name") }.toSet()
+
+        assertTrue("android.permission.RECORD_AUDIO" in permissions)
+        assertTrue("android.permission.MODIFY_AUDIO_SETTINGS" in permissions)
+        assertEquals(
+            setOf(
+                "android.permission.INTERNET",
+                "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.REQUEST_INSTALL_PACKAGES",
+                "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION",
+                "android.permission.CAMERA",
+                "android.permission.RECORD_AUDIO",
+                "android.permission.MODIFY_AUDIO_SETTINGS",
+            ),
+            permissions,
+        )
     }
 }
