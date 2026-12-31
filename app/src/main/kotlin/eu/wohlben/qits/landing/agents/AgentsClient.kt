@@ -48,7 +48,7 @@ data class AgentSummary(
 
     /** Whether native Voice Live can be started on this agent right now. */
     val supportsVoiceLive: Boolean
-        get() = state == "ACTIVE" && runState == "RUNNING" && harness == "AGY"
+        get() = state == "ACTIVE" && runState == "RUNNING" && isVoiceLiveHarness(harness)
 
     /** Whether the native read-only streaming terminal can attach to this agent right now. */
     val supportsTerminal: Boolean
@@ -79,6 +79,14 @@ data class AgentSummary(
 
     private fun formatWord(raw: String): String =
         raw.trim().lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase)
+
+    companion object {
+        const val HARNESS_AGY = "AGY"
+        const val HARNESS_CLAUDE = "CLAUDE"
+
+        fun isVoiceLiveHarness(harness: String): Boolean =
+            harness == HARNESS_AGY || harness == HARNESS_CLAUDE
+    }
 }
 
 /**

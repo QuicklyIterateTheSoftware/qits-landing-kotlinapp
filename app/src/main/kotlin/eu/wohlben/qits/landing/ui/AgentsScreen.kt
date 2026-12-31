@@ -212,23 +212,23 @@ private fun AgentRow(
 
 @Composable
 private fun HarnessBadge(harness: String) {
-    val isAgy = harness == "AGY"
+    val voiceSupported = AgentSummary.isVoiceLiveHarness(harness)
     Surface(
-        color = if (isAgy) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        color = if (voiceSupported) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
         shape = MaterialTheme.shapes.small,
     ) {
         Text(
             text = harness,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             style = MaterialTheme.typography.labelSmall,
-            color = if (isAgy) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (voiceSupported) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
 @Composable
 private fun disabledVoiceReason(agent: AgentSummary): String = when {
-    agent.harness != "AGY" -> stringResource(R.string.voice_disabled_harness)
+    !AgentSummary.isVoiceLiveHarness(agent.harness) -> stringResource(R.string.voice_disabled_harness)
     agent.runState != "RUNNING" -> stringResource(R.string.voice_disabled_not_running)
     else -> stringResource(R.string.voice_disabled_inactive)
 }

@@ -338,11 +338,28 @@ class PanesOnDeviceTest {
         awaitText("other-9")
         awaitText("Ad hoc 1")
 
-        // Running AGY agent has enabled Start Voice Live; CLAUDE and stopped AGY agents are disabled with reasons.
-        awaitText("Voice Live is available on Antigravity (AGY) agents.")
+        // Running AGY and CLAUDE agents both have enabled Start Voice Live; stopped AGY is disabled with reason.
         awaitText("Start the agent before using Voice Live.")
         compose.onAllNodesWithText("Start Voice Live")[0].assertIsEnabled()
-        compose.onNode(hasText("Start Voice Live") and isEnabled()).performClick()
+        compose.onAllNodesWithText("Start Voice Live")[1].assertIsEnabled()
+        compose.onAllNodesWithText("Start Voice Live")[2].assertIsNotEnabled()
+
+        // Starting Voice Live on the running CLAUDE agent passes harness = "CLAUDE" and activates the bar.
+        compose.onAllNodesWithText("Start Voice Live")[1].performClick()
+        awaitText("Voice Live")
+        compose.runOnIdle {
+            assertEquals("00000000-0000-4000-8000-0000000000a2", voice.startedAgents.last().agentId)
+            assertEquals("CLAUDE", voice.startedAgents.last().harness)
+        }
+        compose.onNode(hasText("Stop") and hasClickAction()).performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("voice_live_bar"), WAIT)
+
+        // Start Voice Live on the running AGY agent and verify VoiceLiveBar + badge persistence across tabs.
+        compose.onAllNodesWithText("Start Voice Live")[0].performClick()
+        compose.runOnIdle {
+            assertEquals("00000000-0000-4000-8000-0000000000a1", voice.startedAgents.last().agentId)
+            assertEquals("AGY", voice.startedAgents.last().harness)
+        }
 
         // On Agents tab: VoiceLiveBar appears with agent name, voice_bar_mic_toggle, and Stop (no Mute text button).
         awaitText("Voice Live")
@@ -389,7 +406,7 @@ class PanesOnDeviceTest {
         compose.waitUntilDoesNotExist(hasTestTag("voice_live_bar"), WAIT)
         compose.onNodeWithTag("agents_nav_voice_badge").assertDoesNotExist()
         assertEquals(VoiceLiveState.Idle, voice.state.value)
-        assertEquals(1, voice.stops)
+        assertEquals(2, voice.stops)
     }
 
     @Test
@@ -432,7 +449,7 @@ class PanesOnDeviceTest {
         compose.waitUntilDoesNotExist(hasTestTag("terminal_jump_to_bottom"), WAIT)
 
         // Start Voice Live on AGY agent -> auto-opens terminal for that agent.
-        compose.onNode(hasText("Start Voice Live") and isEnabled()).performClick()
+        compose.onAllNodesWithText("Start Voice Live")[0].performClick()
         compose.waitUntil(WAIT) { terminal.attachedAgents.lastOrNull()?.agentId == "00000000-0000-4000-8000-0000000000a1" }
         assertTrue(voice.state.value.isActive)
 
@@ -508,9 +525,11 @@ class PanesOnDeviceTest {
     private class StubVoiceLiveHandle : VoiceLiveHandle {
         private val _state = MutableStateFlow<VoiceLiveState>(VoiceLiveState.Idle)
         override val state: StateFlow<VoiceLiveState> = _state.asStateFlow()
+        val startedAgents = mutableListOf<VoiceAgentRef>()
         var stops = 0
 
         override fun start(agent: VoiceAgentRef) {
+            startedAgents += agent
             _state.value = VoiceLiveState.Live(agent = agent, muted = false)
         }
 

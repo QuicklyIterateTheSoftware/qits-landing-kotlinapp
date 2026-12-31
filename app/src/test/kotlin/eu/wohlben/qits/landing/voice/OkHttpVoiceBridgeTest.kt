@@ -74,4 +74,72 @@ class OkHttpVoiceBridgeTest {
             server.close()
         }
     }
+
+    @Test
+    fun `terminal control sends claude voice call and hangup commands without resize`() = runBlocking {
+        val commands = listOf("/voice call\r", "/voice hangup\r")
+        val receivedPerCall = mutableListOf<List<String>>()
+        val closedCodes = CopyOnWriteArrayList<Int>()
+        val closedLatch = CountDownLatch(commands.size)
+
+        val server = MockWebServer().apply {
+            repeat(commands.size) {
+                val received = CopyOnWriteArrayList<String>()
+                receivedPerCall += received
+                val counted = java.util.concurrent.atomic.AtomicBoolean(false)
+                enqueue(
+                    MockResponse.Builder()
+                        .webSocketUpgrade(
+                            object : WebSocketListener() {
+                                override fun onOpen(webSocket: WebSocket, response: Response) {
+                                    webSocket.send("""{"type":"output","data":"claude prompt\r\n"}""")
+                                }
+
+                                override fun onMessage(webSocket: WebSocket, text: String) {
+                                    received += text
+                                }
+
+                                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                                    if (counted.compareAndSet(false, true)) {
+                                        closedCodes += code
+                                        closedLatch.countDown()
+                                    }
+                                    webSocket.close(1000, "ack")
+                                }
+
+                                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                                    if (counted.compareAndSet(false, true)) {
+                                        closedCodes += code
+                                        closedLatch.countDown()
+                                    }
+                                }
+                            },
+                        )
+                        .build(),
+                )
+            }
+            start()
+        }
+
+        try {
+            val wsClient = voiceWebSocketClient(OkHttpClient())
+            val control = OkHttpVoiceTerminalControl(wsClient, "${server.url("/")}".toHttpUrl())
+            for (cmd in commands) {
+                assertTrue(control.sendCommand("agent-claude", cmd))
+            }
+            assertTrue(closedLatch.await(5, TimeUnit.SECONDS))
+
+            for ((idx, cmd) in commands.withIndex()) {
+                val req = server.takeRequest()
+                assertEquals("/workspaces/agent/agent-claude/terminal", req.url.encodedPath)
+                val received = receivedPerCall[idx]
+                assertEquals(1, received.size)
+                assertEquals("""{"type":"data","data":"${cmd.replace("\r", "\\r")}"}""", received.single())
+                assertFalse(received.any { it.contains("resize") })
+            }
+            assertEquals(listOf(1000, 1000), closedCodes)
+        } finally {
+            server.close()
+        }
+    }
 }
