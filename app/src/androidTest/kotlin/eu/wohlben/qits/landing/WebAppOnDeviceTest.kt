@@ -543,7 +543,9 @@ class WebAppOnDeviceTest {
             assertTrue(web.settings.mediaPlaybackRequiresUserGesture)
         }
 
-        await("trusted landing page loads") { js(web, "window.T ? 'yes' : ''") == "yes" }
+        await("trusted landing page loads") {
+            js(web, "window.T && document.readyState === 'complete' ? 'yes' : ''") == "yes"
+        }
         assertEquals(site.web, js(web, "location.origin"))
 
         // 1. Page loaded while native Voice Live is already active receives the hint on commit/finish.
@@ -560,6 +562,7 @@ class WebAppOnDeviceTest {
 
         // 2. Changing activeVoiceAgentId propagates live via window property + CustomEvent without reloading.
         compose.runOnUiThread { activeVoiceAgentId = "agent-live-2" }
+        compose.waitForIdle()
         await("updated native voice hint propagates") {
             js(web, "window.__qitsNativeVoiceAgentId || ''") == "agent-live-2"
         }
@@ -568,14 +571,16 @@ class WebAppOnDeviceTest {
 
         // 3. Clearing activeVoiceAgentId (null) clears the hint and dispatches null without reloading.
         compose.runOnUiThread { activeVoiceAgentId = null }
+        compose.waitForIdle()
         await("clearing native voice hint sets null") {
-            js(web, "String(window.__qitsNativeVoiceAgentId)") == "null"
+            js(web, "String(window.__qitsNativeVoiceAgentId === null)") == "true"
         }
         assertEquals("must not reload when voice agent clears", "p1", js(web, "T.born"))
-        assertEquals("null", js(web, "String(T.events[T.events.length - 1])"))
+        assertEquals("true", js(web, "String(T.events.length > 0 && T.events[T.events.length - 1] === null)"))
 
         // 4. Special characters / script tags / Unicode line separators evaluate safely without injection.
         compose.runOnUiThread { activeVoiceAgentId = "agent-\"q\"</script>\u2028\u2029" }
+        compose.waitForIdle()
         await("escaped native voice hint propagates cleanly") {
             js(
                 web,
@@ -586,12 +591,15 @@ class WebAppOnDeviceTest {
 
         // 5. Navigating to untrusted site.idp never injects on load or on subsequent voice state changes.
         compose.runOnUiThread { activeVoiceAgentId = "agent-secret-1" }
+        compose.waitForIdle()
         await("secret-1 active before idp navigation") {
             js(web, "window.__qitsNativeVoiceAgentId || ''") == "agent-secret-1"
         }
         compose.runOnUiThread { navigateRequest = 1L to "${site.idp}/empty" }
+        compose.waitForIdle()
         await("untrusted idp page loads") {
-            js(web, "location.origin") == site.idp && js(web, "window.T ? 'yes' : ''") == "yes"
+            js(web, "location.origin") == site.idp &&
+                js(web, "window.T && document.readyState === 'complete' ? 'yes' : ''") == "yes"
         }
         js(web, "T.idpEvents = 0; window.addEventListener('qits:native-voice-agent', () => { T.idpEvents++; }); 'ok'")
         assertEquals("idp must not receive hint on load", "undefined", js(web, "typeof window.__qitsNativeVoiceAgentId"))
@@ -608,6 +616,7 @@ class WebAppOnDeviceTest {
 
         // 6. Returning to trusted site.web automatically delivers the active voice hint on load.
         compose.runOnUiThread { navigateRequest = 2L to "${site.web}/empty" }
+        compose.waitForIdle()
         await("returning to trusted landing page restores active voice hint") {
             js(web, "location.origin") == site.web &&
                 js(web, "window.__qitsNativeVoiceAgentId || ''") == "agent-secret-3"
@@ -695,7 +704,7 @@ class WebAppOnDeviceTest {
         val answered = CountDownLatch(1)
         main {
             web.evaluateJavascript(script) {
-                value = it.orEmpty().removeSurrounding("\"").takeIf { text -> text != "null" }.orEmpty()
+                value = it.orEmpty().takeIf { raw -> raw != "null" }?.removeSurrounding("\"").orEmpty()
                 answered.countDown()
             }
         }

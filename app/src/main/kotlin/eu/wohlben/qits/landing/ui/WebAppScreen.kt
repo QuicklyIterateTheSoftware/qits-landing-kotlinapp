@@ -34,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -165,13 +164,15 @@ fun WebAppScreen(
         host.activeVoiceAgentId = normalizedVoiceAgentId
     }
 
-    LaunchedEffect(normalizedVoiceAgentId, domain, allowCleartextLocalhost) {
+    DisposableEffect(normalizedVoiceAgentId, domain, allowCleartextLocalhost) {
         host.activeVoiceAgentId = normalizedVoiceAgentId
-        val view = host.webView ?: return@LaunchedEffect
-        if (host.destroyedBySession) return@LaunchedEffect
-        if (WebAddress.isTrustedLandingUrl(view.url, domain, allowCleartextLocalhost)) {
+        val view = host.webView
+        if (view != null && !host.destroyedBySession &&
+            WebAddress.isTrustedLandingUrl(view.url, domain, allowCleartextLocalhost)
+        ) {
             view.evaluateJavascript(WebVoiceHint.script(normalizedVoiceAgentId), null)
         }
+        onDispose {}
     }
 
     val fileChooserLauncher = rememberLauncherForActivityResult(
