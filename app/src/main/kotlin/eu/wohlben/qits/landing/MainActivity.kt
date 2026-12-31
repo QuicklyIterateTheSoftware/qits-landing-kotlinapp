@@ -1,5 +1,9 @@
 package eu.wohlben.qits.landing
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -8,9 +12,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import eu.wohlben.qits.landing.auth.SessionState
@@ -44,6 +50,19 @@ fun QitsUi(app: QitsApp) {
     val enroll by app.enroller.state.collectAsState()
     val session by app.session.state.collectAsState()
     val signIn by app.signIn.state.collectAsState()
+    val voiceState by app.voice.state.collectAsState()
+    val activity = LocalContext.current.findActivity()
+    // Keep hardware Vol+/Vol- routed to Voice Live playback across all tabs and restore on stop.
+    DisposableEffect(activity, voiceState.isActive) {
+        activity?.volumeControlStream = if (voiceState.isActive) {
+            AudioManager.STREAM_VOICE_CALL
+        } else {
+            AudioManager.USE_DEFAULT_STREAM_TYPE
+        }
+        onDispose {
+            activity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE
+        }
+    }
     // Back from the "install unknown apps" setting: try the accepted update again.
     val allowInstalls = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         app.selfUpdate.accept()
@@ -111,9 +130,19 @@ fun QitsUi(app: QitsApp) {
             tunnelState = app.tunnel.state,
             webProxy = app.webProxy,
             webSession = app.webSession,
+            voice = app.voice,
             phone = home,
         )
     } else {
         home()
     }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
 }

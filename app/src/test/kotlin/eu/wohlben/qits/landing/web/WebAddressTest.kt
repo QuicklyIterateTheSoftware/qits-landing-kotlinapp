@@ -23,6 +23,14 @@ class WebAddressTest {
             WebAddress.releaseRequest(domain, "qits-rr-42"),
         )
         assertEquals(
+            "https://qits.example.test/agents/00000000-0000-4000-8000-0000000000a1",
+            WebAddress.agent(domain, "00000000-0000-4000-8000-0000000000a1"),
+        )
+        assertEquals(
+            "https://qits.example.test/agents/a%2Fb%3Fc=1",
+            WebAddress.agent(domain, "a/b?c=1"),
+        )
+        assertEquals(
             "https://idp.qits.example.test/idp/api/auth/logout",
             WebAddress.logoutUrl(domain).toString(),
         )

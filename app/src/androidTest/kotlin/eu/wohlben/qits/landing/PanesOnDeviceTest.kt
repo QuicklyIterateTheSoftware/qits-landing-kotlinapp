@@ -1,6 +1,11 @@
 package eu.wohlben.qits.landing
 
+import android.Manifest
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -14,7 +19,9 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -38,11 +45,18 @@ import eu.wohlben.qits.landing.ui.HomeScreen
 import eu.wohlben.qits.landing.ui.PanesScreen
 import eu.wohlben.qits.landing.ui.QitsTheme
 import eu.wohlben.qits.landing.update.UpdateState
+import eu.wohlben.qits.landing.voice.VoiceAgentRef
+import eu.wohlben.qits.landing.voice.VoiceLiveHandle
+import eu.wohlben.qits.landing.voice.VoiceLiveService
+import eu.wohlben.qits.landing.voice.VoiceLiveState
 import eu.wohlben.qits.landing.work.WorkFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -79,12 +93,18 @@ class PanesOnDeviceTest {
 
     private fun click(text: String) = compose.onNodeWithText(text).performClick()
 
-    private fun showPanes() {
+    private fun showPanes(voice: VoiceLiveHandle? = null) {
         foreground()
         compose.setContent {
             QitsTheme {
                 val foregrounds by estate.tunnel.foregrounds.collectAsState()
-                PanesScreen(estate.panes, foregrounds, updateWaiting = false) { Home(SessionState.SignedIn) }
+                PanesScreen(
+                    panes = estate.panes,
+                    foregrounds = foregrounds,
+                    updateWaiting = false,
+                    voice = voice,
+                    requireMicrophonePermission = false,
+                ) { Home(SessionState.SignedIn) }
             }
         }
     }
@@ -292,6 +312,93 @@ class PanesOnDeviceTest {
 
         awaitText("Approved")
         assertEquals("""{"mergedSha":"${FakeEstate.FOLD}"}""", estate.calls.single { it.path.endsWith("/approve") }.body)
+    }
+
+    @Test
+    fun agentsTabListsAgentsAndVoiceLiveBarPersistsAcrossAllTabs() {
+        val voice = StubVoiceLiveHandle()
+        showPanes(voice = voice)
+
+        compose.onNode(hasText("Agents") and isSelectable()).performClick()
+        awaitText("1/2 demo-4 Fix empty ranges")
+        awaitText("other-9")
+        awaitText("Ad hoc 1")
+
+        // Running AGY agent has enabled Start Voice Live; CLAUDE and stopped AGY agents are disabled with reasons.
+        awaitText("Voice Live is available on Antigravity (AGY) agents.")
+        awaitText("Start the agent before using Voice Live.")
+        compose.onAllNodesWithText("Start Voice Live")[0].assertIsEnabled()
+        compose.onNode(hasText("Start Voice Live") and isEnabled()).performClick()
+
+        // Persistent VoiceLiveBar appears with agent name, Mute, and Stop.
+        awaitText("Voice Live")
+        compose.onNode(hasText("Mute") and hasClickAction()).assertIsDisplayed()
+        compose.onNode(hasText("Stop") and hasClickAction()).assertIsDisplayed()
+
+        // Switch across Work, Release requests, Phone, and back to Agents: bar stays visible and active.
+        compose.onNode(hasText("Work") and isSelectable()).performClick()
+        awaitText("An empty range answers 500")
+        compose.onNode(hasText("Mute") and hasClickAction()).assertIsDisplayed()
+
+        compose.onNode(hasText("Release requests") and isSelectable()).performClick()
+        awaitText("demo-service")
+        compose.onNode(hasText("Mute") and hasClickAction()).performClick()
+        awaitText("Voice Live · Muted")
+        compose.onNode(hasText("Unmute") and hasClickAction()).assertIsDisplayed()
+
+        compose.onNode(hasText("Phone") and isSelectable()).performClick()
+        compose.onNode(hasText("Unmute") and hasClickAction()).assertIsDisplayed()
+
+        // Stop tears down Voice Live and hides the persistent bar.
+        compose.onNode(hasText("Stop") and hasClickAction()).performClick()
+        compose.waitUntilDoesNotExist(hasText("Unmute"), WAIT)
+        assertEquals(VoiceLiveState.Idle, voice.state.value)
+        assertEquals(1, voice.stops)
+    }
+
+    @Test
+    fun manifestDeclaresVoiceLivePermissionsAndMicrophoneForegroundService() {
+        val pm = compose.activity.packageManager
+        val pkg = pm.getPackageInfo(compose.activity.packageName, PackageManager.GET_PERMISSIONS)
+        val permissions = pkg.requestedPermissions?.toSet().orEmpty()
+        assertTrue(Manifest.permission.RECORD_AUDIO in permissions)
+        assertTrue(Manifest.permission.MODIFY_AUDIO_SETTINGS in permissions)
+        assertTrue(Manifest.permission.FOREGROUND_SERVICE in permissions)
+        assertTrue(Manifest.permission.FOREGROUND_SERVICE_MICROPHONE in permissions)
+        assertTrue(Manifest.permission.POST_NOTIFICATIONS in permissions)
+
+        val service = pm.getServiceInfo(ComponentName(compose.activity, VoiceLiveService::class.java), 0)
+        assertTrue(!service.exported)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            assertEquals(
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+                service.foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+            )
+        }
+    }
+
+    private class StubVoiceLiveHandle : VoiceLiveHandle {
+        private val _state = MutableStateFlow<VoiceLiveState>(VoiceLiveState.Idle)
+        override val state: StateFlow<VoiceLiveState> = _state.asStateFlow()
+        var stops = 0
+
+        override fun start(agent: VoiceAgentRef) {
+            _state.value = VoiceLiveState.Live(agent = agent, muted = false)
+        }
+
+        override fun toggleMute() {
+            val current = _state.value as? VoiceLiveState.Live ?: return
+            _state.value = current.copy(muted = !current.muted)
+        }
+
+        override fun stop(sendStopCommand: Boolean) {
+            stops++
+            _state.value = VoiceLiveState.Idle
+        }
+
+        override fun dismissError() {
+            if (_state.value is VoiceLiveState.Error) _state.value = VoiceLiveState.Idle
+        }
     }
 
     private object NoOwner : LifecycleOwner {

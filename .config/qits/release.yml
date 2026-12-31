@@ -25,3 +25,5 @@ contracts:
     qits-release-service: { packages: [maven] }
     # The phone's device status and tunnel config refresh on the network of the nodes (qits-5348).
     nodes-control-goservice: { packages: [maven] }
+    # The Agents pane: active agents across all projects (qits-6084).
+    qits-workspaces-goservice: { packages: [maven] }

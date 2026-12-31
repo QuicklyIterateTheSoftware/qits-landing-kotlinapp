@@ -1,6 +1,12 @@
 package eu.wohlben.qits.landing.ui
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,14 +37,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import eu.wohlben.qits.landing.R
+import eu.wohlben.qits.landing.agents.AgentSummary
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.RequestKey
 import eu.wohlben.qits.landing.tunnel.TunnelController
+import eu.wohlben.qits.landing.voice.VoiceAgentRef
+import eu.wohlben.qits.landing.voice.VoiceLiveHandle
+import eu.wohlben.qits.landing.voice.VoiceLiveState
 import eu.wohlben.qits.landing.web.WebAddress
 import eu.wohlben.qits.landing.web.WebProxy
 import eu.wohlben.qits.landing.web.WebSession
@@ -49,6 +62,7 @@ import kotlinx.coroutines.flow.StateFlow
 enum class PaneTab(val label: Int, val icon: Int) {
     WORK(R.string.tab_work, R.drawable.ic_work),
     RELEASES(R.string.tab_releases, R.drawable.ic_releases),
+    AGENTS(R.string.tab_agents, R.drawable.ic_agents),
     WEB(R.string.tab_web, R.drawable.ic_web),
     PHONE(R.string.tab_phone, R.drawable.ic_phone),
 }
@@ -71,8 +85,11 @@ fun PanesScreen(
     tunnelState: StateFlow<TunnelController.State>? = null,
     webProxy: WebProxy? = null,
     webSession: WebSession? = null,
+    voice: VoiceLiveHandle? = null,
+    requireMicrophonePermission: Boolean = true,
     phone: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
     val webAvailable = webProxy != null && tunnelState != null && webProxy.supported && webDomain.isNotBlank()
     val visibleTabs = remember(webAvailable) {
         PaneTab.entries.filter { it != PaneTab.WEB || webAvailable }
@@ -88,6 +105,84 @@ fun PanesScreen(
     }
     var navSeq by remember { mutableLongStateOf(0L) }
     var webNavigateRequest by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var pendingVoiceAgent by remember { mutableStateOf<AgentSummary?>(null) }
+    var voicePermissionDenied by remember { mutableStateOf(false) }
+    var askedNotifications by remember { mutableStateOf(false) }
+    val voicePermissionNotice = if (voicePermissionDenied) stringResource(R.string.voice_permission_denied) else null
+
+    val voiceState by (voice?.state?.collectAsState() ?: remember { mutableStateOf<VoiceLiveState>(VoiceLiveState.Idle) })
+
+    fun hasRecordAudio(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun needsNotificationPrompt(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !askedNotifications &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+
+    val voicePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val agent = pendingVoiceAgent
+        pendingVoiceAgent = null
+        if (agent == null || voice == null) return@rememberLauncherForActivityResult
+        val micGranted = results[Manifest.permission.RECORD_AUDIO] == true || hasRecordAudio()
+        if (micGranted) {
+            voicePermissionDenied = false
+            voice.start(VoiceAgentRef(agent.agentId, agent.title))
+        } else {
+            voicePermissionDenied = true
+        }
+    }
+
+    val startVoiceLive: (AgentSummary) -> Unit = { agent ->
+        if (voice != null) {
+            if (!requireMicrophonePermission) {
+                voicePermissionDenied = false
+                voice.start(VoiceAgentRef(agent.agentId, agent.title))
+            } else {
+                val micGranted = hasRecordAudio()
+                val askNotif = needsNotificationPrompt()
+                if (!micGranted) {
+                    val toAsk = buildList {
+                        add(Manifest.permission.RECORD_AUDIO)
+                        if (askNotif && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            askedNotifications = true
+                            add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }.toTypedArray()
+                    pendingVoiceAgent = agent
+                    try {
+                        voicePermissionLauncher.launch(toAsk)
+                    } catch (_: ActivityNotFoundException) {
+                        pendingVoiceAgent = null
+                        voicePermissionDenied = true
+                    } catch (_: SecurityException) {
+                        pendingVoiceAgent = null
+                        voicePermissionDenied = true
+                    } catch (_: IllegalStateException) {
+                        pendingVoiceAgent = null
+                        voicePermissionDenied = true
+                    }
+                } else if (askNotif && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    askedNotifications = true
+                    pendingVoiceAgent = agent
+                    try {
+                        voicePermissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                    } catch (_: Exception) {
+                        pendingVoiceAgent = null
+                        voicePermissionDenied = false
+                        voice.start(VoiceAgentRef(agent.agentId, agent.title))
+                    }
+                } else {
+                    voicePermissionDenied = false
+                    voice.start(VoiceAgentRef(agent.agentId, agent.title))
+                }
+            }
+        }
+    }
 
     if (!webAvailable && tab == PaneTab.WEB) {
         tab = PaneTab.WORK
@@ -121,32 +216,48 @@ fun PanesScreen(
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         bottomBar = {
-            if (showBottomBar) {
-                NavigationBar {
-                    visibleTabs.forEach { entry ->
-                        NavigationBarItem(
-                            selected = tab == entry,
-                            onClick = {
-                                // The tab that is open already: back to its list.
-                                if (tab == entry) {
-                                    if (entry == PaneTab.WORK) openItem = null
-                                    if (entry == PaneTab.RELEASES) openRequest = null
-                                }
-                                if (entry == PaneTab.WEB) {
-                                    if (tab != PaneTab.WEB) previousNativeTab = tab
-                                    webOpened = true
-                                } else {
-                                    previousNativeTab = entry
-                                }
-                                tab = entry
-                            },
-                            icon = {
-                                BadgedBox(badge = { if (entry == PaneTab.PHONE && updateWaiting) Badge() }) {
-                                    Icon(painterResource(entry.icon), contentDescription = null)
-                                }
-                            },
-                            label = { Text(stringResource(entry.label)) },
-                        )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (voice != null && voiceState !is VoiceLiveState.Idle) {
+                    VoiceLiveBar(
+                        state = voiceState,
+                        onToggleMute = voice::toggleMute,
+                        onStop = { voice.stop(sendStopCommand = true) },
+                        onDismissError = voice::dismissError,
+                    )
+                }
+                if (showBottomBar) {
+                    NavigationBar {
+                        visibleTabs.forEach { entry ->
+                            NavigationBarItem(
+                                selected = tab == entry,
+                                onClick = {
+                                    // The tab that is open already: back to its list.
+                                    if (tab == entry) {
+                                        if (entry == PaneTab.WORK) openItem = null
+                                        if (entry == PaneTab.RELEASES) openRequest = null
+                                    }
+                                    if (entry == PaneTab.WEB) {
+                                        if (tab != PaneTab.WEB) previousNativeTab = tab
+                                        webOpened = true
+                                    } else {
+                                        previousNativeTab = entry
+                                    }
+                                    tab = entry
+                                },
+                                icon = {
+                                    BadgedBox(badge = { if (entry == PaneTab.PHONE && updateWaiting) Badge() }) {
+                                        Icon(painterResource(entry.icon), contentDescription = null)
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(entry.label),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -175,6 +286,19 @@ fun PanesScreen(
                             reading = projects.loading,
                             onRetry = panes::loadProjects,
                             onEnrollAgain = onEnrollAgain,
+                        )
+                    } else if (tab == PaneTab.AGENTS) {
+                        LaunchedEffect(foregrounds) { panes.loadAgents() }
+                        AgentsScreen(
+                            panes = panes,
+                            voiceState = voiceState,
+                            permissionNotice = voicePermissionNotice,
+                            onRetry = panes::loadAgents,
+                            onStartVoice = startVoiceLive,
+                            onStopVoice = { voice?.stop(sendStopCommand = true) },
+                            onOpenInWeb = openInWeb?.let { open ->
+                                { agent -> open(WebAddress.agent(webDomain, agent.agentId)) }
+                            },
                         )
                     } else if (project == null) {
                         LoadedPane(projects, onRetry = panes::loadProjects) {

@@ -261,6 +261,23 @@ class PanesTest {
         assertEquals(Loaded<String>(), loader.state.value)
     }
 
+    @Test
+    fun `loadAgents reads active agents across all projects with bearer and clear forgets them`() {
+        panes.loadAgents()
+
+        val agents = panes.agents.value()
+        assertEquals(3, agents.size)
+        assertEquals(listOf("1/2 demo-4 Fix empty ranges", "other-9", "Ad hoc 1"), agents.map { it.title })
+        assertEquals(listOf(true, false, false), agents.map { it.supportsVoiceLive })
+        val call = estate.calls.single { it.host == "workspaces.qits.example.test" }
+        assertEquals("/workspaces/api/agents", call.path)
+        assertEquals("state=ACTIVE", call.query)
+        assertEquals("Bearer access-1", call.bearer)
+
+        panes.clear()
+        assertEquals(Loaded<Nothing>(), panes.agents.value)
+    }
+
     private object NoOwner : androidx.lifecycle.LifecycleOwner {
         override val lifecycle: androidx.lifecycle.Lifecycle get() = error("unused")
     }

@@ -49,6 +49,16 @@ object WebAddress {
             .build()
             .toString()
 
+    /** Deep link to an agent: `https://qits.<domain>/agents/<agentId>`. */
+    fun agent(domain: String, agentId: String): String =
+        HttpUrl.Builder()
+            .scheme("https")
+            .host("qits.${normalizeDomain(domain)}")
+            .addPathSegment("agents")
+            .addPathSegment(agentId)
+            .build()
+            .toString()
+
     /** The idp's browser-session logout endpoint: `https://idp.qits.<domain>/idp/api/auth/logout`. */
     fun logoutUrl(domain: String): HttpUrl =
         "https://idp.qits.${normalizeDomain(domain)}/idp/api/auth/logout".toHttpUrl()

@@ -1,5 +1,7 @@
 package eu.wohlben.qits.landing.panes
 
+import eu.wohlben.qits.landing.agents.AgentSummary
+import eu.wohlben.qits.landing.agents.AgentsClient
 import eu.wohlben.qits.landing.api.ApiResult
 import eu.wohlben.qits.landing.api.map
 import eu.wohlben.qits.landing.releases.ReleaseChanges
@@ -67,6 +69,7 @@ sealed interface WriteState {
 class Panes(
     private val work: WorkClient,
     private val releases: ReleaseClient,
+    private val agentsClient: AgentsClient,
     private val scope: CoroutineScope,
     private val choice: PaneChoices,
 ) {
@@ -75,6 +78,7 @@ class Panes(
     private val itemLoader = Loader<String, WorkDetail>(scope, ::readItem)
     private val requestsLoader = Loader<String, List<ReleaseRequest>>(scope) { releases.open(it) }
     private val requestLoader = Loader<RequestKey, RequestDetail>(scope, ::readRequest)
+    private val agentsLoader = Loader<Unit, List<AgentSummary>>(scope) { agentsClient.active() }
 
     val projects: StateFlow<Loaded<List<Project>>> = projectLoader.state
 
@@ -83,6 +87,7 @@ class Panes(
     val item: StateFlow<Loaded<WorkDetail>> = itemLoader.state
     val requests: StateFlow<Loaded<List<ReleaseRequest>>> = requestsLoader.state
     val request: StateFlow<Loaded<RequestDetail>> = requestLoader.state
+    val agents: StateFlow<Loaded<List<AgentSummary>>> = agentsLoader.state
 
     private val _slug = MutableStateFlow(choice.slug)
 
@@ -118,6 +123,8 @@ class Panes(
     fun loadBoard(project: String) = boardLoader.load(project)
 
     fun loadRequests(project: String) = requestsLoader.load(project)
+
+    fun loadAgents() = agentsLoader.load(Unit)
 
     fun openItem(qualifiedId: String) {
         _commenting.value = WriteState.Idle
@@ -178,6 +185,7 @@ class Panes(
         itemLoader.clear()
         requestsLoader.clear()
         requestLoader.clear()
+        agentsLoader.clear()
         _commenting.value = WriteState.Idle
         _approving.value = WriteState.Idle
     }

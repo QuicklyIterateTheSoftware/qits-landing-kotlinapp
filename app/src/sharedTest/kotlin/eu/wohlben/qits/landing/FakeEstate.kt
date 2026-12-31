@@ -1,5 +1,6 @@
 package eu.wohlben.qits.landing
 
+import eu.wohlben.qits.landing.agents.AgentsClient
 import eu.wohlben.qits.landing.api.EstateApi
 import eu.wohlben.qits.landing.auth.AuthSession
 import eu.wohlben.qits.landing.auth.BearerInterceptor
@@ -110,6 +111,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
     val panes = Panes(
         work = WorkClient(EstateApi(authenticated, WorkClient.base(DOMAIN))),
         releases = ReleaseClient(EstateApi(authenticated, ReleaseClient.base(DOMAIN))),
+        agentsClient = AgentsClient(EstateApi(authenticated, AgentsClient.base(DOMAIN))),
         scope = scope,
         choice = choice,
     )
@@ -173,6 +175,9 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
                 {"project":{"id":"p-2","name":"Other","slug":"other"}}]}"""
             "projects GET $PROJECTS/demo/work" -> 200 to WORK
             "projects GET $PROJECTS/other/work" -> 200 to """{"entities":[]}"""
+            "workspaces GET $AGENTS" ->
+                if (call.query == "state=ACTIVE") 200 to AGENTS_JSON
+                else 400 to """{"message":"missing state=ACTIVE"}"""
             "projects GET $ITEM" -> 200 to TICKET
             "projects GET $ITEM/comments" -> 200 to """{"entries":[${comments.joinToString(",") { """{"comment":$it}""" }}]}"""
             "projects POST $ITEM/comments" -> {
@@ -220,6 +225,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         const val FOLD = "1111111111111111111111111111111111111111"
         const val MOVED_FOLD = "2222222222222222222222222222222222222222"
         const val PROJECTS = "/projects/api/projects"
+        const val AGENTS = "/workspaces/api/agents"
         const val ITEM = "/projects/api/work/demo-4"
         const val REQUESTS = "/release/api/projects/demo/release-requests"
         private const val DOORS = "/release/api/repositories/"
@@ -242,5 +248,10 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
             "description":null,"impetus":"Ranges without an invoice fail.","assignee":"dev","blocked":false,
             "acceptanceCriteria":["An empty range is an empty file."],
             "needs":[{"qualifiedId":"demo-3","title":"Shared ranges","status":"VERIFIED","currentStatus":"REFINED","met":false}]}"""
+
+        const val AGENTS_JSON = """{"agents":[
+            {"agentId":"00000000-0000-4000-8000-0000000000a1","workspaceRowId":1,"repositoryName":"demo","repositoryProjectSlug":"demo","entityId":"demo-4","entityTitle":"An empty range answers 500","entityStatus":"VERIFYING","state":"ACTIVE","runState":"RUNNING","harness":"AGY","sessionName":"1/2 demo-4 Fix empty ranges","activity":"IDLE","phase":"READY"},
+            {"agentId":"00000000-0000-4000-8000-0000000000a2","workspaceRowId":2,"repositoryName":"other","repositoryProjectSlug":"other","entityId":"other-9","entityTitle":"Close the books of the quarter","entityStatus":"IMPLEMENTING","state":"ACTIVE","runState":"RUNNING","harness":"CLAUDE","waitingOn":"release request demo-rr-2","phase":"READY"},
+            {"agentId":"00000000-0000-4000-8000-0000000000a3","projectSlug":"demo","name":"adhoc-amber-fox","displayName":"Ad hoc 1","adhoc":true,"host":"devbox","state":"ACTIVE","runState":"STOPPED","harness":"AGY","phase":"STOPPED"}]}"""
     }
 }

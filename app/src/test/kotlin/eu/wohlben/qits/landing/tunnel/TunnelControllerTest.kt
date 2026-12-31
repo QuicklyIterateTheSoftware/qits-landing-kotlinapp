@@ -246,4 +246,38 @@ class TunnelControllerTest {
         assertNull(call.await())
         assertEquals(10.seconds, TunnelController.CALL_WAIT)
     }
+
+    @Test
+    fun `keep-alive hold preserves tunnel across onStop and stops tunnel once released in background`() = runTest {
+        val (controller, process) = controller()
+        process.foreground(); runCurrent()
+        assertEquals(State.Up(41234), controller.state.value)
+        assertFalse(controller.keepAlive.value)
+
+        val hold1 = controller.holdKeepAlive()
+        val hold2 = controller.holdKeepAlive()
+        runCurrent()
+        assertTrue(controller.keepAlive.value)
+
+        // Leaving foreground keeps tunnel up while a hold is active.
+        process.background(); runCurrent()
+        assertFalse(controller.inFront.value)
+        assertEquals(State.Up(41234), controller.state.value)
+        assertEquals(0, core.stops.get())
+
+        // Closing one overlapping hold (even twice, idempotently) keeps tunnel up.
+        hold1.close()
+        hold1.close()
+        runCurrent()
+        assertTrue(controller.keepAlive.value)
+        assertEquals(State.Up(41234), controller.state.value)
+        assertEquals(0, core.stops.get())
+
+        // Closing the last hold while backgrounded stops the tunnel immediately.
+        hold2.close()
+        runCurrent()
+        assertFalse(controller.keepAlive.value)
+        assertEquals(State.Stopped, controller.state.value)
+        assertEquals(1, core.stops.get())
+    }
 }

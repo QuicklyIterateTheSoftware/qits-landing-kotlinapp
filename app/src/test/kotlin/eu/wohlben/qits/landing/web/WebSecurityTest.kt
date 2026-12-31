@@ -318,7 +318,7 @@ class WebSecurityTest {
     }
 
     @Test
-    fun `manifest declares microphone and audio settings permissions without unexpected dangerous permissions`() {
+    fun `manifest declares microphone, audio settings, and voice foreground service permissions without unexpected dangerous permissions`() {
         val manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
         val nodes = manifest.getElementsByTagName("uses-permission")
         val permissions = (0 until nodes.length).map { (nodes.item(it) as Element).getAttribute("android:name") }.toSet()
@@ -334,8 +334,18 @@ class WebSecurityTest {
                 "android.permission.CAMERA",
                 "android.permission.RECORD_AUDIO",
                 "android.permission.MODIFY_AUDIO_SETTINGS",
+                "android.permission.FOREGROUND_SERVICE",
+                "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+                "android.permission.POST_NOTIFICATIONS",
             ),
             permissions,
         )
+
+        val services = manifest.getElementsByTagName("service")
+        val voiceService = (0 until services.length)
+            .map { services.item(it) as Element }
+            .single { it.getAttribute("android:name") == ".voice.VoiceLiveService" }
+        assertEquals("false", voiceService.getAttribute("android:exported"))
+        assertEquals("microphone", voiceService.getAttribute("android:foregroundServiceType"))
     }
 }

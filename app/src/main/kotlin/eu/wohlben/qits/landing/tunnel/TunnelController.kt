@@ -14,6 +14,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -64,10 +66,18 @@ class TunnelController(
     private val _inFront = MutableStateFlow(false)
 
     /**
-     * Whether the app is in front, the tunnel's lifecycle: true from [onStart] to [onStop]. Work
-     * that lives as long as the tunnel (the config refresh) collects it.
+     * Whether the app is in front, the tunnel's foreground lifecycle: true from [onStart] to
+     * [onStop].
      */
     val inFront: StateFlow<Boolean> = _inFront.asStateFlow()
+
+    private val _keepAlive = MutableStateFlow(false)
+
+    /**
+     * Whether an active background session (such as Voice Live) is holding the tunnel open across
+     * [onStop].
+     */
+    val keepAlive: StateFlow<Boolean> = _keepAlive.asStateFlow()
 
     /** The proxy's port while the tunnel is up, else null. */
     val proxyPort: Int? get() = (_state.value as? State.Up)?.proxyPort
@@ -75,7 +85,10 @@ class TunnelController(
     private val lock = Mutex()
 
     @Volatile
-    private var wanted = false
+    private var foregrounded = false
+    private val keepAliveHolds = AtomicInteger(0)
+    private val wanted: Boolean get() = foregrounded || keepAliveHolds.get() > 0
+
     @Volatile
     private var running: RunningTunnel? = null
 
@@ -83,16 +96,38 @@ class TunnelController(
     val lastHandshakeUnix: Long? get() = running?.takeIf { it.isRunning }?.lastHandshakeUnix
 
     override fun onStart(owner: LifecycleOwner) {
-        wanted = true
+        foregrounded = true
         reconcile(restart = false)
         _inFront.value = true
         _foregrounds.update { it + 1 }
     }
 
     override fun onStop(owner: LifecycleOwner) {
-        wanted = false
+        foregrounded = false
         _inFront.value = false
         reconcile(restart = false)
+    }
+
+    /**
+     * Holds the tunnel open while the returned handle is not closed, even after [onStop]. Closing
+     * the last hold while the app is in the background reconciles and stops the tunnel immediately.
+     */
+    fun holdKeepAlive(): AutoCloseable {
+        val count = keepAliveHolds.incrementAndGet()
+        if (count == 1) {
+            _keepAlive.value = true
+        }
+        reconcile(restart = false)
+        val released = AtomicBoolean(false)
+        return AutoCloseable {
+            if (released.compareAndSet(false, true)) {
+                val remaining = keepAliveHolds.decrementAndGet()
+                if (remaining == 0) {
+                    _keepAlive.value = false
+                    reconcile(restart = false)
+                }
+            }
+        }
     }
 
     /**

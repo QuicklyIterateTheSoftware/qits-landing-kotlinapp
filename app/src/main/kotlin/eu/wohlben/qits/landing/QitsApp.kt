@@ -1,8 +1,11 @@
 package eu.wohlben.qits.landing
 
 import android.app.Application
+import android.content.Intent
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ProcessLifecycleOwner
+import eu.wohlben.qits.landing.agents.AgentsClient
 import eu.wohlben.qits.landing.api.EstateApi
 import eu.wohlben.qits.landing.auth.AndroidClient
 import eu.wohlben.qits.landing.auth.AuthSession
@@ -38,6 +41,13 @@ import eu.wohlben.qits.landing.update.StoredKnownVersion
 import eu.wohlben.qits.landing.update.SystemApkInstaller
 import eu.wohlben.qits.landing.update.UpdateChecker
 import eu.wohlben.qits.landing.update.UpdatedNotice
+import eu.wohlben.qits.landing.voice.AndroidVoiceAudioEngine
+import eu.wohlben.qits.landing.voice.OkHttpVoiceAudioSocketFactory
+import eu.wohlben.qits.landing.voice.OkHttpVoiceTerminalControl
+import eu.wohlben.qits.landing.voice.VoiceLiveController
+import eu.wohlben.qits.landing.voice.VoiceLiveHandle
+import eu.wohlben.qits.landing.voice.VoiceLiveService
+import eu.wohlben.qits.landing.voice.voiceWebSocketClient
 import eu.wohlben.qits.landing.web.StoredPendingClear
 import eu.wohlben.qits.landing.web.WebAddress
 import eu.wohlben.qits.landing.web.WebProxy
@@ -143,9 +153,16 @@ open class QitsApp : Application() {
     lateinit var edge: EdgeWatch
         private set
 
-    /** What the Work and Release requests panes show, read through the tunnel with the session's bearer. */
+    /** What the Work, Release requests and Agents panes show, read through the tunnel with the session's bearer. */
     lateinit var panes: Panes
         private set
+
+    /** Native Voice Live session coordinator (qits-6084). */
+    internal lateinit var voiceController: VoiceLiveController
+        private set
+
+    /** UI- and service-facing Voice Live handle. */
+    open val voice: VoiceLiveHandle get() = voiceController
 
     /** The "install unknown apps" setting and the PackageInstaller session. */
     lateinit var installer: SystemApkInstaller
@@ -188,6 +205,22 @@ open class QitsApp : Application() {
             log = log,
         )
         authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
+        val voiceWsClient = voiceWebSocketClient(authenticated)
+        val workspacesBase = AgentsClient.base(info.domain)
+        voiceController = VoiceLiveController(
+            socketFactory = OkHttpVoiceAudioSocketFactory(voiceWsClient, workspacesBase),
+            terminalControl = OkHttpVoiceTerminalControl(voiceWsClient, workspacesBase),
+            audioEngineFactory = { AndroidVoiceAudioEngine(this, log = log) },
+            scope = scope,
+            acquireKeepAlive = tunnel::holdKeepAlive,
+            onStartService = { agent ->
+                ContextCompat.startForegroundService(this, VoiceLiveService.startIntent(this, agent.title))
+            },
+            onStopService = {
+                stopService(Intent(this, VoiceLiveService::class.java))
+            },
+            log = log,
+        )
         signIn = SignIn(session, AndroidClient.authorizeUrl(info.domain), scope, log)
         enroller = Enroller(
             domain = info.domain,
@@ -200,12 +233,14 @@ open class QitsApp : Application() {
                 tunnel.credentialsChanged()
             },
             onOtherPeer = {
+                voiceController.stopForLifecycle()
                 signIn.cancel()
                 webSession.clear()
                 session.signOut()
             },
             wifi = { wifiNetworks(this) },
             onUnenrolled = {
+                voiceController.stopForLifecycle()
                 signIn.cancel()
                 webSession.clear()
                 session.signOut()
@@ -233,15 +268,18 @@ open class QitsApp : Application() {
             onRevoked = enroller::revoked,
             log = log,
         )
-        // Lives as the tunnel does: from onStart to onStop, and only with a session.
+        // Lives as the tunnel does: while in front or held by Voice Live, and only with a session.
         scope.launch {
             tunnelRefresher.keepCurrent(
-                combine(tunnel.inFront, session.state) { front, signed -> front && signed == SessionState.SignedIn },
+                combine(tunnel.inFront, tunnel.keepAlive, session.state) { front, keep, signed ->
+                    (front || keep) && signed == SessionState.SignedIn
+                },
             )
         }
         panes = Panes(
             work = WorkClient(EstateApi(authenticated, WorkClient.base(info.domain))),
             releases = ReleaseClient(EstateApi(authenticated, ReleaseClient.base(info.domain))),
+            agentsClient = AgentsClient(EstateApi(authenticated, workspacesBase)),
             scope = scope,
             choice = StoredPaneChoices(getSharedPreferences("panes", MODE_PRIVATE)),
         )
@@ -250,6 +288,7 @@ open class QitsApp : Application() {
             var wasSignedIn = false
             session.state.collect { state ->
                 if (state is SessionState.SignedOut) {
+                    voiceController.stopForLifecycle()
                     panes.clear()
                     if (wasSignedIn) webSession.clear()
                 }
@@ -259,16 +298,21 @@ open class QitsApp : Application() {
         }
         // Nor while the edge is silent: the phone may have been removed.
         scope.launch {
-            edge.silent.collect { if (it) panes.clear() }
+            edge.silent.collect {
+                if (it) {
+                    voiceController.stopForLifecycle()
+                    panes.clear()
+                }
+            }
         }
         // Connections to a stopped tunnel's proxy are dead: drop them, the next start has a new port.
         scope.launch {
             tunnel.state.collect { if (it is TunnelController.State.Stopped) http.connectionPool.evictAll() }
         }
-        // The edge of the nodes is a DNS name, so a start without a network fails; retry while in front or when a network returns.
+        // The edge of the nodes is a DNS name, so a start without a network fails; retry while active or when a network returns.
         scope.launch {
-            tunnel.inFront.collectLatest { front ->
-                while (front) {
+            combine(tunnel.inFront, tunnel.keepAlive) { front, keep -> front || keep }.collectLatest { active ->
+                while (active) {
                     delay(10.seconds)
                     if (tunnel.state.value is TunnelController.State.Failed) tunnel.retry()
                 }

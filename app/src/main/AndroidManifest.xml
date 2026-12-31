@@ -22,6 +22,10 @@
     <!-- Chromium AudioManagerAndroid requires MODIFY_AUDIO_SETTINGS alongside RECORD_AUDIO to enter
          communication mode and open WebView getUserMedia audio capture. Granted at install (qits-6082). -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Native persistent Voice Live foreground service and notification (qits-6084). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="false" />
@@ -52,6 +56,10 @@
         <receiver
             android:name=".update.InstallResultReceiver"
             android:exported="false" />
+        <service
+            android:name=".voice.VoiceLiveService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
     </application>
 
 </manifest>
