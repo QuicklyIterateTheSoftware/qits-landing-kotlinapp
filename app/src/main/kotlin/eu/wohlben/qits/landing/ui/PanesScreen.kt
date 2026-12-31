@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -295,47 +297,81 @@ fun PanesScreen(
                 if (showBottomBar) {
                     NavigationBar {
                         visibleTabs.forEach { entry ->
-                            NavigationBarItem(
-                                selected = tab == entry,
-                                onClick = {
-                                    // The tab that is open already: back to its list.
-                                    if (tab == entry) {
-                                        if (entry == PaneTab.WORK) openItem = null
-                                        if (entry == PaneTab.RELEASES) openRequest = null
+                            val onTabClick = {
+                                // The tab that is open already: back to its list.
+                                if (tab == entry) {
+                                    if (entry == PaneTab.WORK) openItem = null
+                                    if (entry == PaneTab.RELEASES) openRequest = null
+                                }
+                                if (entry == PaneTab.WEB) {
+                                    if (tab != PaneTab.WEB) previousNativeTab = tab
+                                    webOpened = true
+                                } else {
+                                    previousNativeTab = entry
+                                }
+                                tab = entry
+                            }
+                            if (entry == PaneTab.AGENTS) {
+                                // Material 3 NavigationBarItem wraps its `icon` slot in
+                                // `Modifier.clearAndSetSemantics {}` whenever `label != null`,
+                                // which would strip an interactive badge's semantics and testTag.
+                                // Overlay the active Voice Live badge as a sibling above the tab
+                                // slot so it remains visually anchored to the Agents icon,
+                                // accessible, and tappable to toggle mute without switching tabs.
+                                Box(modifier = Modifier.weight(1f)) {
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        NavigationBarItem(
+                                            selected = tab == entry,
+                                            onClick = onTabClick,
+                                            icon = {
+                                                Icon(painterResource(entry.icon), contentDescription = null)
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(entry.label),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                        )
                                     }
-                                    if (entry == PaneTab.WEB) {
-                                        if (tab != PaneTab.WEB) previousNativeTab = tab
-                                        webOpened = true
-                                    } else {
-                                        previousNativeTab = entry
+                                    if (voice != null && voiceState.isActive) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(start = 28.dp, top = 8.dp),
+                                        ) {
+                                            AgentsVoiceNavBadge(
+                                                voiceState = voiceState,
+                                                onToggleMute = voice::toggleMute,
+                                            )
+                                        }
                                     }
-                                    tab = entry
-                                },
-                                icon = {
-                                    BadgedBox(
-                                        badge = {
-                                            when {
-                                                entry == PaneTab.PHONE && updateWaiting -> Badge()
-                                                entry == PaneTab.AGENTS && voice != null && voiceState.isActive -> {
-                                                    AgentsVoiceNavBadge(
-                                                        voiceState = voiceState,
-                                                        onToggleMute = voice::toggleMute,
-                                                    )
+                                }
+                            } else {
+                                NavigationBarItem(
+                                    selected = tab == entry,
+                                    onClick = onTabClick,
+                                    icon = {
+                                        BadgedBox(
+                                            badge = {
+                                                if (entry == PaneTab.PHONE && updateWaiting) {
+                                                    Badge()
                                                 }
-                                            }
-                                        },
-                                    ) {
-                                        Icon(painterResource(entry.icon), contentDescription = null)
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(entry.label),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                            )
+                                            },
+                                        ) {
+                                            Icon(painterResource(entry.icon), contentDescription = null)
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(entry.label),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -473,9 +509,11 @@ fun PanesScreen(
 }
 
 /**
- * Compact active Voice Live indicator styled with Material 3 [Badge] inside [BadgedBox], matching
- * `PaneTab.PHONE`'s update badge (qits-6085). Tapping the badge while Live toggles mute without
- * switching tabs, while tapping the Agents icon/label selects `PaneTab.AGENTS` normally.
+ * Compact active Voice Live indicator styled with Material 3 [Badge], visually anchored to the
+ * `PaneTab.AGENTS` icon as a sibling of [NavigationBarItem] (qits-6085). Placing it outside
+ * `NavigationBarItem`'s `icon` slot avoids Material 3's `clearAndSetSemantics {}` wrapper so
+ * accessibility and UI tests see the badge, and tapping it while Live toggles mute without
+ * switching tabs while tapping the Agents icon/label selects `PaneTab.AGENTS` normally.
  */
 @Composable
 private fun AgentsVoiceNavBadge(

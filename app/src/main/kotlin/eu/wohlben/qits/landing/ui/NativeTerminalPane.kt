@@ -1,6 +1,7 @@
 package eu.wohlben.qits.landing.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,9 +24,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -49,7 +51,6 @@ import eu.wohlben.qits.landing.terminal.AnsiColors
 import eu.wohlben.qits.landing.terminal.TerminalConnectionStatus
 import eu.wohlben.qits.landing.terminal.TerminalLine
 import eu.wohlben.qits.landing.terminal.TerminalStreamState
-import kotlinx.coroutines.launch
 
 private val TERMINAL_BG = Color(AnsiColors.DEFAULT_BG)
 private val TERMINAL_HEADER_BG = Color(0xFF181B22)
@@ -80,62 +81,78 @@ fun NativeTerminalPane(
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
     val agentKey = state.agent?.agentId ?: title
     var autoFollow by remember(agentKey) { mutableStateOf(true) }
     var programmaticScroll by remember(agentKey) { mutableStateOf(false) }
-    var prevFirstVisible by remember(agentKey) { mutableIntStateOf(0) }
-    var prevFirstOffset by remember(agentKey) { mutableIntStateOf(0) }
-    var prevTotalItems by remember(agentKey) { mutableIntStateOf(0) }
+    var lastAutoScrolledRevision by remember(agentKey) { mutableLongStateOf(-1L) }
+    var lastAutoScrolledViewportHeight by remember(agentKey) { mutableIntStateOf(-1) }
 
-    val isAtBottom by remember(listState) {
-        derivedStateOf {
-            val layout = listState.layoutInfo
-            val total = layout.totalItemsCount
-            if (total == 0) {
-                true
-            } else {
-                val lastVisible = layout.visibleItemsInfo.lastOrNull()
-                lastVisible != null &&
-                    lastVisible.index >= total - 1 &&
-                    lastVisible.offset + lastVisible.size <= layout.viewportEndOffset + 4
-            }
-        }
+    val viewportHeight by remember(listState) {
+        derivedStateOf { listState.layoutInfo.viewportSize.height }
     }
+    val laidOutCount by remember(listState) {
+        derivedStateOf { listState.layoutInfo.totalItemsCount }
+    }
+    val currentRevision by rememberUpdatedState(state.revision)
+    val currentLineCount by rememberUpdatedState(state.lines.size)
 
     LaunchedEffect(listState, agentKey) {
         snapshotFlow {
             ScrollSample(
                 scrolling = listState.isScrollInProgress,
-                atBottom = isAtBottom,
-                firstIndex = listState.firstVisibleItemIndex,
-                firstOffset = listState.firstVisibleItemScrollOffset,
+                canScrollForward = listState.canScrollForward,
                 totalItems = listState.layoutInfo.totalItemsCount,
+                viewportHeight = listState.layoutInfo.viewportSize.height,
+                programmatic = programmaticScroll,
+                autoScrolledRevision = lastAutoScrolledRevision,
+                autoScrolledViewportHeight = lastAutoScrolledViewportHeight,
+                revision = currentRevision,
+                lineCount = currentLineCount,
             )
         }.collect { sample ->
-            if (!programmaticScroll) {
-                val movedUp = sample.totalItems >= prevTotalItems &&
-                    (
-                        sample.firstIndex < prevFirstVisible ||
-                            (sample.firstIndex == prevFirstVisible && sample.firstOffset < prevFirstOffset)
-                        )
-                if (sample.scrolling) {
-                    autoFollow = sample.atBottom
-                } else if (movedUp && !sample.atBottom) {
-                    autoFollow = false
-                }
+            if (sample.programmatic || sample.totalItems == 0 || sample.lineCount == 0) {
+                return@collect
             }
-            prevFirstVisible = sample.firstIndex
-            prevFirstOffset = sample.firstOffset
-            prevTotalItems = sample.totalItems
+            if (sample.scrolling) {
+                autoFollow = !sample.canScrollForward
+                if (autoFollow && sample.totalItems == sample.lineCount) {
+                    lastAutoScrolledRevision = sample.revision
+                    lastAutoScrolledViewportHeight = sample.viewportHeight
+                }
+            } else if (
+                autoFollow &&
+                sample.canScrollForward &&
+                sample.totalItems == sample.lineCount &&
+                sample.autoScrolledRevision == sample.revision &&
+                sample.autoScrolledViewportHeight == sample.viewportHeight
+            ) {
+                // Any non-programmatic move away from the tail after auto-follow settled on the
+                // current revision and viewport height (including touch flicks, keyboard scroll,
+                // or semantics ScrollToIndex) pauses auto-follow reliably even when snapshotFlow
+                // conflates intermediate scroll positions.
+                autoFollow = false
+            } else if (
+                !autoFollow &&
+                !sample.canScrollForward &&
+                sample.totalItems == sample.lineCount
+            ) {
+                autoFollow = true
+                lastAutoScrolledRevision = sample.revision
+                lastAutoScrolledViewportHeight = sample.viewportHeight
+            }
         }
     }
 
-    LaunchedEffect(state.revision, state.lines.size, autoFollow) {
-        if (autoFollow && state.lines.isNotEmpty()) {
+    LaunchedEffect(state.revision, state.lines.size, laidOutCount, autoFollow, viewportHeight) {
+        if (autoFollow && state.lines.isNotEmpty() && laidOutCount == state.lines.size && viewportHeight > 0) {
             programmaticScroll = true
             try {
                 listState.scrollToItem(state.lines.lastIndex)
+                if (listState.canScrollForward) {
+                    listState.scrollBy(100_000f)
+                }
+                lastAutoScrolledRevision = state.revision
+                lastAutoScrolledViewportHeight = listState.layoutInfo.viewportSize.height
             } finally {
                 programmaticScroll = false
             }
@@ -215,17 +232,8 @@ fun NativeTerminalPane(
                 if (!autoFollow && state.lines.isNotEmpty()) {
                     FilledTonalButton(
                         onClick = {
+                            lastAutoScrolledRevision = -1L
                             autoFollow = true
-                            coroutineScope.launch {
-                                if (state.lines.isNotEmpty()) {
-                                    programmaticScroll = true
-                                    try {
-                                        listState.scrollToItem(state.lines.lastIndex)
-                                    } finally {
-                                        programmaticScroll = false
-                                    }
-                                }
-                            }
                         },
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -377,8 +385,12 @@ private fun TerminalLine.toAnnotatedString(): AnnotatedString {
 
 private data class ScrollSample(
     val scrolling: Boolean,
-    val atBottom: Boolean,
-    val firstIndex: Int,
-    val firstOffset: Int,
+    val canScrollForward: Boolean,
     val totalItems: Int,
+    val viewportHeight: Int,
+    val programmatic: Boolean,
+    val autoScrolledRevision: Long,
+    val autoScrolledViewportHeight: Int,
+    val revision: Long,
+    val lineCount: Int,
 )
