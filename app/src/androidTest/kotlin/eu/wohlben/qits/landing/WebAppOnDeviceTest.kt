@@ -493,6 +493,131 @@ class WebAppOnDeviceTest {
         door.close()
     }
 
+    @Test
+    fun webAppPropagatesNativeVoiceHintOnlyToTrustedLandingWithoutReloading() {
+        assumeTrue("WebView PROXY_OVERRIDE required", WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE))
+
+        val tunnelState = MutableStateFlow<TunnelController.State>(TunnelController.State.Stopped)
+        val webProxy = WebProxy(tunnelState, scope)
+        val door = openDoor("voice-hint-test")
+        tunnelState.value = TunnelController.State.Up(door.port)
+        await("WebProxy applies voice-hint-test door") { webProxy.appliedPort.value == door.port }
+
+        var showWeb by mutableStateOf(true)
+        var activeVoiceAgentId by mutableStateOf<String?>("agent-initial")
+        var navigateRequest by mutableStateOf<Pair<Long, String>?>(null)
+        var activeWebView: WebView? = null
+
+        compose.setContent {
+            QitsTheme {
+                if (showWeb) {
+                    WebAppScreen(
+                        domain = "localhost",
+                        url = "${site.web}/empty",
+                        navigateRequest = navigateRequest,
+                        tunnelState = tunnelState,
+                        webProxy = webProxy,
+                        webSession = null,
+                        visible = true,
+                        onUrlChanged = {},
+                        onBackToNative = {},
+                        allowCleartextLocalhost = true,
+                        onWebViewChanged = { activeWebView = it },
+                        activeVoiceAgentId = activeVoiceAgentId,
+                    )
+                }
+            }
+        }
+
+        compose.waitUntil(WAIT) { activeWebView != null }
+        compose.waitForIdle()
+        val web = activeWebView!!
+
+        // Verify WebSecurity hardening stays intact.
+        main {
+            assertFalse(web.settings.allowFileAccess)
+            assertFalse(web.settings.allowContentAccess)
+            assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, web.settings.mixedContentMode)
+            assertFalse(web.settings.javaScriptCanOpenWindowsAutomatically)
+            assertFalse(web.settings.supportMultipleWindows())
+            assertTrue(web.settings.mediaPlaybackRequiresUserGesture)
+        }
+
+        await("trusted landing page loads") { js(web, "window.T ? 'yes' : ''") == "yes" }
+        assertEquals(site.web, js(web, "location.origin"))
+
+        // 1. Page loaded while native Voice Live is already active receives the hint on commit/finish.
+        await("initial native voice hint injected on load") {
+            js(web, "window.__qitsNativeVoiceAgentId || ''") == "agent-initial"
+        }
+
+        // Mark this document instance and subscribe to live hint events.
+        js(
+            web,
+            "T.born = 'p1'; T.events = []; " +
+                "window.addEventListener('qits:native-voice-agent', (e) => { T.events.push(e.detail && e.detail.agentId); }); 'ok'",
+        )
+
+        // 2. Changing activeVoiceAgentId propagates live via window property + CustomEvent without reloading.
+        compose.runOnUiThread { activeVoiceAgentId = "agent-live-2" }
+        await("updated native voice hint propagates") {
+            js(web, "window.__qitsNativeVoiceAgentId || ''") == "agent-live-2"
+        }
+        assertEquals("must not reload when voice agent changes", "p1", js(web, "T.born"))
+        assertEquals("agent-live-2", js(web, "String(T.events[T.events.length - 1])"))
+
+        // 3. Clearing activeVoiceAgentId (null) clears the hint and dispatches null without reloading.
+        compose.runOnUiThread { activeVoiceAgentId = null }
+        await("clearing native voice hint sets null") {
+            js(web, "String(window.__qitsNativeVoiceAgentId)") == "null"
+        }
+        assertEquals("must not reload when voice agent clears", "p1", js(web, "T.born"))
+        assertEquals("null", js(web, "String(T.events[T.events.length - 1])"))
+
+        // 4. Special characters / script tags / Unicode line separators evaluate safely without injection.
+        compose.runOnUiThread { activeVoiceAgentId = "agent-\"q\"</script>\u2028\u2029" }
+        await("escaped native voice hint propagates cleanly") {
+            js(
+                web,
+                "String(window.__qitsNativeVoiceAgentId === 'agent-\"q\"<\\/script>\\u2028\\u2029')",
+            ) == "true"
+        }
+        assertEquals("must not reload on special-char voice hint", "p1", js(web, "T.born"))
+
+        // 5. Navigating to untrusted site.idp never injects on load or on subsequent voice state changes.
+        compose.runOnUiThread { activeVoiceAgentId = "agent-secret-1" }
+        await("secret-1 active before idp navigation") {
+            js(web, "window.__qitsNativeVoiceAgentId || ''") == "agent-secret-1"
+        }
+        compose.runOnUiThread { navigateRequest = 1L to "${site.idp}/empty" }
+        await("untrusted idp page loads") {
+            js(web, "location.origin") == site.idp && js(web, "window.T ? 'yes' : ''") == "yes"
+        }
+        js(web, "T.idpEvents = 0; window.addEventListener('qits:native-voice-agent', () => { T.idpEvents++; }); 'ok'")
+        assertEquals("idp must not receive hint on load", "undefined", js(web, "typeof window.__qitsNativeVoiceAgentId"))
+
+        compose.runOnUiThread { activeVoiceAgentId = "agent-secret-2" }
+        compose.waitForIdle()
+        compose.runOnUiThread { activeVoiceAgentId = null }
+        compose.waitForIdle()
+        compose.runOnUiThread { activeVoiceAgentId = "agent-secret-3" }
+        compose.waitForIdle()
+
+        assertEquals("idp must never receive window hint", "undefined", js(web, "typeof window.__qitsNativeVoiceAgentId"))
+        assertEquals("idp must never receive CustomEvent", 0, number(web, "T.idpEvents"))
+
+        // 6. Returning to trusted site.web automatically delivers the active voice hint on load.
+        compose.runOnUiThread { navigateRequest = 2L to "${site.web}/empty" }
+        await("returning to trusted landing page restores active voice hint") {
+            js(web, "location.origin") == site.web &&
+                js(web, "window.__qitsNativeVoiceAgentId || ''") == "agent-secret-3"
+        }
+
+        compose.runOnUiThread { showWeb = false }
+        compose.waitForIdle()
+        door.close()
+    }
+
     private class RecordingPermissionRequest(
         private val originUri: Uri,
         private val requestedResources: Array<String>,

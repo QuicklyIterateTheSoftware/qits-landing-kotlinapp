@@ -240,4 +240,117 @@ class WebAddressTest {
             WebAddress.isTrustedLandingOrigin("https://qits.localhost:8443", "localhost", allowCleartextLocalhost = true),
         )
     }
+
+    @Test
+    fun `trusted landing URL accepts only exact HTTPS landing pages and opted-in localhost`() {
+        assertTrue(WebAddress.isTrustedLandingUrl("https://qits.example.test", domain))
+        assertTrue(WebAddress.isTrustedLandingUrl("https://qits.example.test/", domain))
+        assertTrue(WebAddress.isTrustedLandingUrl("https://qits.example.test/work/detail/qits-6092", domain))
+        assertTrue(WebAddress.isTrustedLandingUrl("https://qits.example.test/agents/a1?tab=logs#bottom", domain))
+        assertTrue(WebAddress.isTrustedLandingUrl("https://qits.example.test?email=person@example.com", domain))
+        assertTrue(WebAddress.isTrustedLandingUrl("https://qits.example.test/agents/foo@bar#user@host", domain))
+        assertTrue(
+            WebAddress.isTrustedLandingUrl(
+                "HTTPS://QITS.EXAMPLE.TEST/releases/requests/qits-rr-1",
+                "  EXAMPLE.TEST. ",
+            ),
+        )
+        assertTrue(WebAddress.isTrustedLandingUrl("https://qits.example.test:443/work", domain))
+        assertTrue(WebAddress.isTrustedLandingUrl("https://qits.localhost/work", "localhost"))
+        assertTrue(
+            WebAddress.isTrustedLandingUrl(
+                "http://qits.localhost:8080/work/detail/qits-6092?x=1",
+                "localhost",
+                allowCleartextLocalhost = true,
+            ),
+        )
+        assertTrue(
+            WebAddress.isTrustedLandingUrl(
+                "http://qits.localhost/empty",
+                "  LOCALHOST. ",
+                allowCleartextLocalhost = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `trusted landing URL rejects null, sibling subdomains, non-443 ports, userinfo, backslashes, and non-HTTP schemes`() {
+        val rejectedProd = listOf(
+            null,
+            "",
+            "   ",
+            // Apex and sibling subdomains
+            "https://example.test/",
+            "https://idp.qits.example.test/idp/login",
+            "https://workspaces.qits.example.test/term",
+            "https://sub.qits.example.test/work",
+            // Prefix/suffix traps and trailing dot host
+            "https://evilqits.example.test/work",
+            "https://qits.evilexample.test/work",
+            "https://qits.example.test.evil.com/work",
+            "https://qits.example.test./work",
+            // Non-default HTTPS port and cleartext HTTP
+            "https://qits.example.test:8443/work",
+            "http://qits.example.test/work",
+            "http://qits.example.test:8080/",
+            // Userinfo
+            "https://user@qits.example.test/work",
+            "https://user:pass@qits.example.test/work",
+            "https://:pass@qits.example.test/work",
+            "https://@qits.example.test/work",
+            "https://@qits.example.test?foo=1",
+            // Backslashes
+            "https://qits.example.test\\@evil.com",
+            "https://qits.example.test/work\\detail",
+            // Non-HTTP schemes and malformed values
+            "about:blank",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "blob:https://qits.example.test/550e8400-e29b-41d4-a716-446655440000",
+            "intent://scan/#Intent;scheme=qits;end",
+            "wss://qits.example.test/ws",
+            "not-a-url",
+            "https://",
+            "https:///qits.example.test/work",
+        )
+        for (url in rejectedProd) {
+            assertFalse(
+                WebAddress.isTrustedLandingUrl(url, domain),
+                "Expected untrusted URL for $url",
+            )
+        }
+
+        // Blank domain is always rejected.
+        assertFalse(WebAddress.isTrustedLandingUrl("https://qits.example.test/work", ""))
+        assertFalse(WebAddress.isTrustedLandingUrl("https://qits.example.test/work", "   "))
+        assertFalse(WebAddress.isTrustedLandingUrl("https://qits.example.test/work", "."))
+
+        // Cleartext localhost requires explicit opt-in and localhost domain.
+        assertFalse(WebAddress.isTrustedLandingUrl("http://qits.localhost:8080/work", "localhost"))
+        assertFalse(
+            WebAddress.isTrustedLandingUrl("http://qits.example.test/work", domain, allowCleartextLocalhost = true),
+        )
+        assertFalse(
+            WebAddress.isTrustedLandingUrl(
+                "http://idp.qits.localhost:8080/idp/login",
+                "localhost",
+                allowCleartextLocalhost = true,
+            ),
+        )
+        assertFalse(
+            WebAddress.isTrustedLandingUrl(
+                "http://workspaces.qits.localhost:8080/term",
+                "localhost",
+                allowCleartextLocalhost = true,
+            ),
+        )
+        assertFalse(
+            WebAddress.isTrustedLandingUrl(
+                "https://qits.localhost:8443/work",
+                "localhost",
+                allowCleartextLocalhost = true,
+            ),
+        )
+    }
 }

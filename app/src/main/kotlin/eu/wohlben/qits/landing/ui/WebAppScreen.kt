@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -59,6 +60,7 @@ import eu.wohlben.qits.landing.web.WebMicrophonePermissionCoordinator
 import eu.wohlben.qits.landing.web.WebProxy
 import eu.wohlben.qits.landing.web.WebSecurity
 import eu.wohlben.qits.landing.web.WebSession
+import eu.wohlben.qits.landing.web.WebVoiceHint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -90,6 +92,7 @@ fun WebAppScreen(
     modifier: Modifier = Modifier,
     allowCleartextLocalhost: Boolean = false,
     onWebViewChanged: (WebView?) -> Unit = {},
+    activeVoiceAgentId: String? = null,
 ) {
     if (!webProxy.supported) {
         BackHandler(enabled = visible, onBack = onBackToNative)
@@ -154,9 +157,21 @@ fun WebAppScreen(
         ).also { host.micCoordinator = it }
     }
 
+    val normalizedVoiceAgentId = activeVoiceAgentId?.trim()?.takeIf { it.isNotEmpty() }
+
     SideEffect {
         host.currentUrl = url
         host.micCoordinator = micCoordinator
+        host.activeVoiceAgentId = normalizedVoiceAgentId
+    }
+
+    LaunchedEffect(normalizedVoiceAgentId, domain, allowCleartextLocalhost) {
+        host.activeVoiceAgentId = normalizedVoiceAgentId
+        val view = host.webView ?: return@LaunchedEffect
+        if (host.destroyedBySession) return@LaunchedEffect
+        if (WebAddress.isTrustedLandingUrl(view.url, domain, allowCleartextLocalhost)) {
+            view.evaluateJavascript(WebVoiceHint.script(normalizedVoiceAgentId), null)
+        }
     }
 
     val fileChooserLauncher = rememberLauncherForActivityResult(
@@ -265,6 +280,7 @@ fun WebAppScreen(
                 webViewClient = LandingWebViewClient(
                     domain = domain,
                     allowCleartextLocalhost = allowCleartextLocalhost,
+                    activeVoiceAgentId = { host.activeVoiceAgentId },
                     onInDomainUrl = { latestOnUrlChanged(it) },
                     onRendererGone = { dead ->
                         if (dead === host.webView) {
@@ -361,6 +377,7 @@ fun WebAppScreen(
                 host.recreateGeneration = recreateCount
                 container.visibility = if (visible) View.VISIBLE else View.INVISIBLE
                 host.currentUrl = url
+                host.activeVoiceAgentId = normalizedVoiceAgentId
                 syncWebView(container, proxyPort, proxyReady, navigateRequest)
             },
         )
@@ -419,11 +436,13 @@ private class WebViewHost {
     var recreateGeneration: Int = 0
     var destroyedBySession: Boolean = false
     var micCoordinator: WebMicrophonePermissionCoordinator<PermissionRequest>? = null
+    var activeVoiceAgentId: String? = null
 }
 
 private class LandingWebViewClient(
     private val domain: String,
     private val allowCleartextLocalhost: Boolean,
+    private val activeVoiceAgentId: () -> String?,
     private val onInDomainUrl: (String) -> Unit,
     private val onRendererGone: (WebView) -> Unit,
 ) : WebViewClient() {
@@ -441,10 +460,12 @@ private class LandingWebViewClient(
 
     override fun onPageCommitVisible(view: WebView, url: String) {
         rememberIfInDomain(url)
+        pushVoiceHintIfTrusted(view, url)
     }
 
     override fun onPageFinished(view: WebView, url: String) {
         rememberIfInDomain(url)
+        pushVoiceHintIfTrusted(view, url)
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -460,6 +481,15 @@ private class LandingWebViewClient(
         if (WebAddress.isInDomain(url, domain, allowCleartextLocalhost)) {
             onInDomainUrl(url)
         }
+    }
+
+    private fun pushVoiceHintIfTrusted(view: WebView, pageUrl: String) {
+        if (!WebAddress.isTrustedLandingUrl(pageUrl, domain, allowCleartextLocalhost)) return
+        val currentUrl = view.url
+        if (currentUrl != null && !WebAddress.isTrustedLandingUrl(currentUrl, domain, allowCleartextLocalhost)) {
+            return
+        }
+        view.evaluateJavascript(WebVoiceHint.script(activeVoiceAgentId()), null)
     }
 }
 

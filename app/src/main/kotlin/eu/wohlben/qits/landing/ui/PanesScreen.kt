@@ -390,6 +390,7 @@ fun PanesScreen(
                     visible = tab == PaneTab.WEB && !silent,
                     onUrlChanged = { webUrl = it },
                     onBackToNative = { tab = previousNativeTab },
+                    activeVoiceAgentId = activeVoiceAgent?.agentId,
                 )
             }
             if (tab != PaneTab.WEB || silent) {

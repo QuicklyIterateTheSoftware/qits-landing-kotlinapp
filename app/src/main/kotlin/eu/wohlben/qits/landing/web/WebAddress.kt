@@ -138,6 +138,36 @@ object WebAddress {
     }
 
     /**
+     * Whether [url] is an HTTP(S) page URL whose canonical origin satisfies [isTrustedLandingOrigin]
+     * (rejecting sibling subdomains such as `idp.qits.<domain>` and `workspaces.qits.<domain>`,
+     * non-443 HTTPS ports, userinfo, backslashes, `about:blank`, `file:`, `javascript:`, etc.).
+     *
+     * Used to gate one-way native hints injected via `WebView.evaluateJavascript` (qits-6092).
+     */
+    fun isTrustedLandingUrl(
+        url: String?,
+        domain: String,
+        allowCleartextLocalhost: Boolean = false,
+    ): Boolean {
+        val trimmed = url?.trim() ?: return false
+        if (trimmed.isEmpty() || '\\' in trimmed) return false
+        if (trimmed.startsWith("http:///", ignoreCase = true) || trimmed.startsWith("https:///", ignoreCase = true)) {
+            return false
+        }
+        val parsed = trimmed.toHttpUrlOrNull() ?: return false
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+        val authority = trimmed.substringAfter("://", "").takeWhile { it != '/' && it != '?' && it != '#' }
+        if ('@' in authority) return false
+        val host = if (':' in parsed.host) "[${parsed.host}]" else parsed.host
+        val origin = if (parsed.port == HttpUrl.defaultPort(parsed.scheme)) {
+            "${parsed.scheme}://$host"
+        } else {
+            "${parsed.scheme}://$host:${parsed.port}"
+        }
+        return isTrustedLandingOrigin(origin, domain, allowCleartextLocalhost)
+    }
+
+    /**
      * Keeps only `content:` URIs returned by a file chooser (case-insensitive scheme),
      * dropping `file:` and any other scheme so a third-party picker cannot hand the WebView
      * a path to this app's own private files.
