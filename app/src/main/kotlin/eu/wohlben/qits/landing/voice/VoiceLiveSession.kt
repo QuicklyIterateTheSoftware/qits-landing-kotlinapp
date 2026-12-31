@@ -1,5 +1,6 @@
 package eu.wohlben.qits.landing.voice
 
+import eu.wohlben.qits.landing.agents.AgentSummary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -10,6 +11,7 @@ import java.io.ByteArrayOutputStream
 data class VoiceAgentRef(
     val agentId: String,
     val title: String,
+    val harness: String = AgentSummary.HARNESS_AGY,
 )
 
 /** Observable UI and service state for native Voice Live. */
@@ -55,8 +57,9 @@ interface VoiceAudioSocketFactory {
 }
 
 /**
- * Sends a slash command (`/voice live\r` or `/voice stop\r`) over a short-lived
- * `/workspaces/agent/{agentId}/terminal` WebSocket WITHOUT sending any `resize` frame.
+ * Sends a slash command (`/voice live\r` / `/voice stop\r` for `AGY`, or `/voice call\r` /
+ * `/voice hangup\r` for `CLAUDE`) over a short-lived `/workspaces/agent/{agentId}/terminal`
+ * WebSocket WITHOUT sending any `resize` frame.
  */
 interface VoiceTerminalControl {
     suspend fun sendCommand(agentId: String, command: String): Boolean
@@ -201,7 +204,7 @@ class VoiceLiveSession(
         runCatching { wsToClose?.close(WS_NORMAL_CLOSE, "stopped") }
         if (sendStopCommand) {
             scope.launch {
-                runCatching { terminalControl.sendCommand(agent.agentId, VOICE_STOP_COMMAND) }
+                runCatching { terminalControl.sendCommand(agent.agentId, stopCommandFor(agent.harness)) }
             }
         }
         onTerminated(VoiceLiveState.Idle)
@@ -243,14 +246,14 @@ class VoiceLiveSession(
         }
         onStateChange(liveState)
         scope.launch {
-            runCatching { terminalControl.sendCommand(agent.agentId, VOICE_LIVE_COMMAND) }
+            runCatching { terminalControl.sendCommand(agent.agentId, startCommandFor(agent.harness)) }
         }
     }
 
     private fun showNoOpenHintIfStillWaiting() {
         val next = synchronized(lock) {
             if (terminated || !open || everSawOpen) return
-            hint = NO_OPEN_HINT
+            hint = noOpenHintFor(agent.harness)
             currentLiveStateLocked()
         }
         onStateChange(next)
@@ -599,9 +602,22 @@ class VoiceLiveSession(
         const val WS_GOING_AWAY = 1001
         const val VOICE_LIVE_COMMAND = "/voice live\r"
         const val VOICE_STOP_COMMAND = "/voice stop\r"
+        const val CLAUDE_VOICE_CALL_COMMAND = "/voice call\r"
+        const val CLAUDE_VOICE_HANGUP_COMMAND = "/voice hangup\r"
         const val SUPERSEDED_MESSAGE = "Voice audio was taken over by another session."
         const val NO_OPEN_HINT =
             "Waiting for Antigravity audio… If a menu or compose box is open, close it or run /voice live."
+        const val CLAUDE_NO_OPEN_HINT =
+            "Waiting for Claude audio… If a menu or compose box is open, close it or run /voice call."
+
+        fun startCommandFor(harness: String): String =
+            if (harness == AgentSummary.HARNESS_CLAUDE) CLAUDE_VOICE_CALL_COMMAND else VOICE_LIVE_COMMAND
+
+        fun stopCommandFor(harness: String): String =
+            if (harness == AgentSummary.HARNESS_CLAUDE) CLAUDE_VOICE_HANGUP_COMMAND else VOICE_STOP_COMMAND
+
+        fun noOpenHintFor(harness: String): String =
+            if (harness == AgentSummary.HARNESS_CLAUDE) CLAUDE_NO_OPEN_HINT else NO_OPEN_HINT
 
         private val SILENCE_FRAME = ByteArray(AudioBridgeProtocol.MIC_CHUNK_BYTES)
     }

@@ -344,6 +344,49 @@ class VoiceLiveSessionTest {
         assertEquals(VoiceLiveState.Idle, h.controller.state.value)
     }
 
+    @Test
+    fun `claude agent sends voice call on start, shows claude no-open hint, and sends voice hangup on stop`() = runTest {
+        val claudeAgent = VoiceAgentRef("agent-claude", "other-9", harness = "CLAUDE")
+        val h = TestHarness(this)
+
+        h.controller.start(claudeAgent)
+        assertEquals(VoiceLiveState.Connecting(claudeAgent), h.controller.state.value)
+
+        val ws = h.sockets.lastSocket
+        ws.listener!!.onOpen()
+        runCurrent()
+
+        assertEquals(1, h.engine.started)
+        assertEquals(listOf("agent-claude" to "/voice call\r"), h.terminal.commands)
+        assertInstanceOf(VoiceLiveState.Live::class.java, h.controller.state.value)
+
+        // 5 s with no OPEN frame surfaces the Claude-specific hint.
+        advanceTimeBy(AudioBridgeProtocol.NO_OPEN_HINT_DELAY_MS)
+        runCurrent()
+        assertEquals(VoiceLiveSession.CLAUDE_NO_OPEN_HINT, (h.controller.state.value as VoiceLiveState.Live).hint)
+
+        // OPEN clears the hint; explicit stop sends "/voice hangup\r".
+        ws.listener!!.onBinary(AudioBridgeProtocol.encodeOuterFrame(AudioBridgeProtocol.FRAME_OPEN, 1L))
+        assertNull((h.controller.state.value as VoiceLiveState.Live).hint)
+
+        h.controller.stop(sendStopCommand = true)
+        runCurrent()
+        assertEquals(VoiceLiveState.Idle, h.controller.state.value)
+        assertEquals(
+            listOf("agent-claude" to "/voice call\r", "agent-claude" to "/voice hangup\r"),
+            h.terminal.commands,
+        )
+
+        // Lifecycle teardown on CLAUDE does not send "/voice hangup\r".
+        val h2 = TestHarness(this)
+        h2.controller.start(claudeAgent)
+        h2.sockets.lastSocket.listener!!.onOpen()
+        runCurrent()
+        h2.controller.stopForLifecycle()
+        runCurrent()
+        assertEquals(listOf("agent-claude" to "/voice call\r"), h2.terminal.commands)
+    }
+
     private fun micwire(type: Char, payload: ByteArray): ByteArray {
         val out = ByteArray(5 + payload.size)
         out[0] = type.code.toByte()

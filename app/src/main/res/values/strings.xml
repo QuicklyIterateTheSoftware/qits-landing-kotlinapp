@@ -87,7 +87,7 @@
     <string name="voice_status_connecting">Connecting Voice Live…</string>
     <string name="voice_status_live">Voice Live</string>
     <string name="voice_status_muted">Voice Live · Muted</string>
-    <string name="voice_disabled_harness">Voice Live is available on Antigravity (AGY) agents.</string>
+    <string name="voice_disabled_harness">Voice Live is available on Antigravity (AGY) and Claude (CLAUDE) agents.</string>
     <string name="voice_disabled_not_running">Start the agent before using Voice Live.</string>
     <string name="voice_disabled_inactive">Voice Live is only available on active agents.</string>
     <string name="voice_permission_denied">Microphone permission is required for Voice Live.</string>

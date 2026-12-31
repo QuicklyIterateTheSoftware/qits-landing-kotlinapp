@@ -268,7 +268,7 @@ class PanesTest {
         val agents = panes.agents.value()
         assertEquals(3, agents.size)
         assertEquals(listOf("1/2 demo-4 Fix empty ranges", "other-9", "Ad hoc 1"), agents.map { it.title })
-        assertEquals(listOf(true, false, false), agents.map { it.supportsVoiceLive })
+        assertEquals(listOf(true, true, false), agents.map { it.supportsVoiceLive })
         val call = estate.calls.single { it.host == "workspaces.qits.example.test" }
         assertEquals("/workspaces/api/agents", call.path)
         assertEquals("state=ACTIVE", call.query)

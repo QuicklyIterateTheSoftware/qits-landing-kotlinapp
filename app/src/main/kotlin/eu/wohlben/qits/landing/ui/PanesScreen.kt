@@ -195,7 +195,7 @@ fun PanesScreen(
         val micGranted = results[Manifest.permission.RECORD_AUDIO] == true || hasRecordAudio()
         if (micGranted) {
             voicePermissionDenied = false
-            voice.start(VoiceAgentRef(agent.agentId, agent.title))
+            voice.start(VoiceAgentRef(agent.agentId, agent.title, agent.harness))
         } else {
             voicePermissionDenied = true
         }
@@ -205,7 +205,7 @@ fun PanesScreen(
         if (voice != null) {
             if (!requireMicrophonePermission) {
                 voicePermissionDenied = false
-                voice.start(VoiceAgentRef(agent.agentId, agent.title))
+                voice.start(VoiceAgentRef(agent.agentId, agent.title, agent.harness))
             } else {
                 val micGranted = hasRecordAudio()
                 val askNotif = needsNotificationPrompt()
@@ -238,11 +238,11 @@ fun PanesScreen(
                     } catch (_: Exception) {
                         pendingVoiceAgent = null
                         voicePermissionDenied = false
-                        voice.start(VoiceAgentRef(agent.agentId, agent.title))
+                        voice.start(VoiceAgentRef(agent.agentId, agent.title, agent.harness))
                     }
                 } else {
                     voicePermissionDenied = false
-                    voice.start(VoiceAgentRef(agent.agentId, agent.title))
+                    voice.start(VoiceAgentRef(agent.agentId, agent.title, agent.harness))
                 }
             }
         }
