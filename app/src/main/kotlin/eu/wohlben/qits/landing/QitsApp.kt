@@ -24,6 +24,9 @@ import eu.wohlben.qits.landing.enroll.TunnelRefresher
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.StoredPaneChoices
 import eu.wohlben.qits.landing.releases.ReleaseClient
+import eu.wohlben.qits.landing.terminal.OkHttpTerminalStreamSocketFactory
+import eu.wohlben.qits.landing.terminal.TerminalStreamController
+import eu.wohlben.qits.landing.terminal.TerminalStreamHandle
 import eu.wohlben.qits.landing.tunnel.CallsUnderWay
 import eu.wohlben.qits.landing.tunnel.EdgeWatch
 import eu.wohlben.qits.landing.tunnel.GomobileTunnelCore
@@ -164,6 +167,13 @@ open class QitsApp : Application() {
     /** UI- and service-facing Voice Live handle. */
     open val voice: VoiceLiveHandle get() = voiceController
 
+    /** Native read-only streaming terminal coordinator (qits-6085). */
+    internal lateinit var terminalController: TerminalStreamController
+        private set
+
+    /** UI-facing native streaming terminal handle. */
+    open val terminal: TerminalStreamHandle get() = terminalController
+
     /** The "install unknown apps" setting and the PackageInstaller session. */
     lateinit var installer: SystemApkInstaller
         private set
@@ -221,6 +231,11 @@ open class QitsApp : Application() {
             },
             log = log,
         )
+        terminalController = TerminalStreamController(
+            socketFactory = OkHttpTerminalStreamSocketFactory(voiceWsClient, workspacesBase),
+            scope = scope,
+            log = log,
+        )
         signIn = SignIn(session, AndroidClient.authorizeUrl(info.domain), scope, log)
         enroller = Enroller(
             domain = info.domain,
@@ -234,6 +249,7 @@ open class QitsApp : Application() {
             },
             onOtherPeer = {
                 voiceController.stopForLifecycle()
+                terminalController.detach()
                 signIn.cancel()
                 webSession.clear()
                 session.signOut()
@@ -241,6 +257,7 @@ open class QitsApp : Application() {
             wifi = { wifiNetworks(this) },
             onUnenrolled = {
                 voiceController.stopForLifecycle()
+                terminalController.detach()
                 signIn.cancel()
                 webSession.clear()
                 session.signOut()
@@ -289,6 +306,7 @@ open class QitsApp : Application() {
             session.state.collect { state ->
                 if (state is SessionState.SignedOut) {
                     voiceController.stopForLifecycle()
+                    terminalController.detach()
                     panes.clear()
                     if (wasSignedIn) webSession.clear()
                 }
@@ -301,6 +319,7 @@ open class QitsApp : Application() {
             edge.silent.collect {
                 if (it) {
                     voiceController.stopForLifecycle()
+                    terminalController.detach()
                     panes.clear()
                 }
             }

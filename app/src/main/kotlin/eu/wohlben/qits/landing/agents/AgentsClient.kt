@@ -50,6 +50,10 @@ data class AgentSummary(
     val supportsVoiceLive: Boolean
         get() = state == "ACTIVE" && runState == "RUNNING" && harness == "AGY"
 
+    /** Whether the native read-only streaming terminal can attach to this agent right now. */
+    val supportsTerminal: Boolean
+        get() = state == "ACTIVE" && runState == "RUNNING"
+
     /** Human-readable role or kind label (ad-hoc + host, standing, worker). */
     val roleLabel: String
         get() = when {

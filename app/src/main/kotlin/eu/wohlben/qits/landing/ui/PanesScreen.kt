@@ -7,19 +7,23 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
@@ -27,6 +31,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,11 +41,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -48,6 +57,9 @@ import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.agents.AgentSummary
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.RequestKey
+import eu.wohlben.qits.landing.terminal.TerminalAgentRef
+import eu.wohlben.qits.landing.terminal.TerminalStreamHandle
+import eu.wohlben.qits.landing.terminal.TerminalStreamState
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.voice.VoiceAgentRef
 import eu.wohlben.qits.landing.voice.VoiceLiveHandle
@@ -68,11 +80,12 @@ enum class PaneTab(val label: Int, val icon: Int) {
 }
 
 /**
- * The signed-in app: Work, Release requests (the open ones), Web (when [webProxy] is supported)
- * and Phone ([phone], the home pane with the tunnel, sign-out and the update). What is visible is
- * read when it opens and again on every change of [foregrounds], so coming back to the app
- * refreshes it. Back leaves a detail first. [silent]: the edge does not answer this phone, so the
- * panes (including Web) give way to [EdgeSilentScreen].
+ * The signed-in app: Work, Release requests (the open ones), Agents (with native Voice Live and
+ * read-only streaming terminal), Web (when [webProxy] is supported) and Phone ([phone], the home
+ * pane with the tunnel, sign-out and the update). What is visible is read when it opens and again
+ * on every change of [foregrounds], so coming back to the app refreshes it. Back leaves a detail
+ * first. [silent]: the edge does not answer this phone, so the panes (including Web) give way to
+ * [EdgeSilentScreen].
  */
 @Composable
 fun PanesScreen(
@@ -86,6 +99,7 @@ fun PanesScreen(
     webProxy: WebProxy? = null,
     webSession: WebSession? = null,
     voice: VoiceLiveHandle? = null,
+    terminal: TerminalStreamHandle? = null,
     requireMicrophonePermission: Boolean = true,
     phone: @Composable () -> Unit,
 ) {
@@ -110,7 +124,57 @@ fun PanesScreen(
     var askedNotifications by remember { mutableStateOf(false) }
     val voicePermissionNotice = if (voicePermissionDenied) stringResource(R.string.voice_permission_denied) else null
 
+    var selectedTerminalAgentId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedTerminalAgentTitle by rememberSaveable { mutableStateOf<String?>(null) }
+    var dismissedTerminalForVoiceAgentId by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastActiveVoiceAgentId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val selectedTerminalAgent = selectedTerminalAgentId?.let { id ->
+        TerminalAgentRef(id, selectedTerminalAgentTitle ?: id.take(8))
+    }
+
     val voiceState by (voice?.state?.collectAsState() ?: remember { mutableStateOf<VoiceLiveState>(VoiceLiveState.Idle) })
+    val terminalState by (terminal?.state?.collectAsState() ?: remember { mutableStateOf<TerminalStreamState?>(null) })
+
+    val activeVoiceAgent: VoiceAgentRef? = when (val vs = voiceState) {
+        is VoiceLiveState.Connecting -> vs.agent
+        is VoiceLiveState.Live -> vs.agent
+        else -> null
+    }
+
+    // Auto-open the native terminal pane when Voice Live becomes active for an agent, unless the
+    // user explicitly closed the terminal for that active Voice Live session.
+    LaunchedEffect(activeVoiceAgent?.agentId, activeVoiceAgent?.title, terminal != null) {
+        if (terminal == null) return@LaunchedEffect
+        if (activeVoiceAgent != null) {
+            if (activeVoiceAgent.agentId != lastActiveVoiceAgentId) {
+                lastActiveVoiceAgentId = activeVoiceAgent.agentId
+                dismissedTerminalForVoiceAgentId = null
+                selectedTerminalAgentId = activeVoiceAgent.agentId
+                selectedTerminalAgentTitle = activeVoiceAgent.title
+            } else if (selectedTerminalAgentId == null && dismissedTerminalForVoiceAgentId != activeVoiceAgent.agentId) {
+                selectedTerminalAgentId = activeVoiceAgent.agentId
+                selectedTerminalAgentTitle = activeVoiceAgent.title
+            }
+        } else {
+            lastActiveVoiceAgentId = null
+            dismissedTerminalForVoiceAgentId = null
+        }
+    }
+
+    // Bind streaming terminal socket lifecycle strictly to being on the Agents tab with an open
+    // terminal — leaving Agents detaches the terminal socket without ever touching Voice Live.
+    val activeTerminalAgent = if (tab == PaneTab.AGENTS && !silent) selectedTerminalAgent else null
+    DisposableEffect(terminal, activeTerminalAgent?.agentId) {
+        if (terminal != null && activeTerminalAgent != null) {
+            terminal.attach(activeTerminalAgent)
+        }
+        onDispose {
+            if (terminal != null && activeTerminalAgent != null) {
+                terminal.detach()
+            }
+        }
+    }
 
     fun hasRecordAudio(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -212,12 +276,17 @@ fun PanesScreen(
 
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showBottomBar = !(tab == PaneTab.WEB && imeVisible)
+    val showVoiceBar = when (voiceState) {
+        is VoiceLiveState.Connecting, is VoiceLiveState.Live -> tab == PaneTab.AGENTS
+        is VoiceLiveState.Error -> true
+        VoiceLiveState.Idle -> false
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                if (voice != null && voiceState !is VoiceLiveState.Idle) {
+                if (voice != null && showVoiceBar) {
                     VoiceLiveBar(
                         state = voiceState,
                         onToggleMute = voice::toggleMute,
@@ -228,35 +297,81 @@ fun PanesScreen(
                 if (showBottomBar) {
                     NavigationBar {
                         visibleTabs.forEach { entry ->
-                            NavigationBarItem(
-                                selected = tab == entry,
-                                onClick = {
-                                    // The tab that is open already: back to its list.
-                                    if (tab == entry) {
-                                        if (entry == PaneTab.WORK) openItem = null
-                                        if (entry == PaneTab.RELEASES) openRequest = null
+                            val onTabClick = {
+                                // The tab that is open already: back to its list.
+                                if (tab == entry) {
+                                    if (entry == PaneTab.WORK) openItem = null
+                                    if (entry == PaneTab.RELEASES) openRequest = null
+                                }
+                                if (entry == PaneTab.WEB) {
+                                    if (tab != PaneTab.WEB) previousNativeTab = tab
+                                    webOpened = true
+                                } else {
+                                    previousNativeTab = entry
+                                }
+                                tab = entry
+                            }
+                            if (entry == PaneTab.AGENTS) {
+                                // Material 3 NavigationBarItem wraps its `icon` slot in
+                                // `Modifier.clearAndSetSemantics {}` whenever `label != null`,
+                                // which would strip an interactive badge's semantics and testTag.
+                                // Overlay the active Voice Live badge as a sibling above the tab
+                                // slot so it remains visually anchored to the Agents icon,
+                                // accessible, and tappable to toggle mute without switching tabs.
+                                Box(modifier = Modifier.weight(1f)) {
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        NavigationBarItem(
+                                            selected = tab == entry,
+                                            onClick = onTabClick,
+                                            icon = {
+                                                Icon(painterResource(entry.icon), contentDescription = null)
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(entry.label),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                        )
                                     }
-                                    if (entry == PaneTab.WEB) {
-                                        if (tab != PaneTab.WEB) previousNativeTab = tab
-                                        webOpened = true
-                                    } else {
-                                        previousNativeTab = entry
+                                    if (voice != null && voiceState.isActive) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(start = 28.dp, top = 8.dp),
+                                        ) {
+                                            AgentsVoiceNavBadge(
+                                                voiceState = voiceState,
+                                                onToggleMute = voice::toggleMute,
+                                            )
+                                        }
                                     }
-                                    tab = entry
-                                },
-                                icon = {
-                                    BadgedBox(badge = { if (entry == PaneTab.PHONE && updateWaiting) Badge() }) {
-                                        Icon(painterResource(entry.icon), contentDescription = null)
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(entry.label),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                            )
+                                }
+                            } else {
+                                NavigationBarItem(
+                                    selected = tab == entry,
+                                    onClick = onTabClick,
+                                    icon = {
+                                        BadgedBox(
+                                            badge = {
+                                                if (entry == PaneTab.PHONE && updateWaiting) {
+                                                    Badge()
+                                                }
+                                            },
+                                        ) {
+                                            Icon(painterResource(entry.icon), contentDescription = null)
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(entry.label),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -299,6 +414,25 @@ fun PanesScreen(
                             onOpenInWeb = openInWeb?.let { open ->
                                 { agent -> open(WebAddress.agent(webDomain, agent.agentId)) }
                             },
+                            selectedTerminalAgent = selectedTerminalAgent,
+                            terminalState = terminalState,
+                            onOpenTerminal = terminal?.let {
+                                { agent ->
+                                    if (dismissedTerminalForVoiceAgentId == agent.agentId) {
+                                        dismissedTerminalForVoiceAgentId = null
+                                    }
+                                    selectedTerminalAgentId = agent.agentId
+                                    selectedTerminalAgentTitle = agent.title
+                                }
+                            },
+                            onCloseTerminal = {
+                                if (activeVoiceAgent != null && selectedTerminalAgentId == activeVoiceAgent.agentId) {
+                                    dismissedTerminalForVoiceAgentId = activeVoiceAgent.agentId
+                                }
+                                selectedTerminalAgentId = null
+                                selectedTerminalAgentTitle = null
+                            },
+                            onReconnectTerminal = { terminal?.reconnect() },
                         )
                     } else if (project == null) {
                         LoadedPane(projects, onRetry = panes::loadProjects) {
@@ -371,6 +505,61 @@ fun PanesScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * Compact active Voice Live indicator styled with Material 3 [Badge], visually anchored to the
+ * `PaneTab.AGENTS` icon as a sibling of [NavigationBarItem] (qits-6085). Placing it outside
+ * `NavigationBarItem`'s `icon` slot avoids Material 3's `clearAndSetSemantics {}` wrapper so
+ * accessibility and UI tests see the badge, and tapping it while Live toggles mute without
+ * switching tabs while tapping the Agents icon/label selects `PaneTab.AGENTS` normally.
+ */
+@Composable
+private fun AgentsVoiceNavBadge(
+    voiceState: VoiceLiveState,
+    onToggleMute: () -> Unit,
+) {
+    val isLive = voiceState is VoiceLiveState.Live
+    val isMuted = (voiceState as? VoiceLiveState.Live)?.muted == true
+    val containerColor = when {
+        isMuted -> MaterialTheme.colorScheme.surfaceVariant
+        isLive -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.secondaryContainer
+    }
+    val contentColor = when {
+        isMuted -> MaterialTheme.colorScheme.onSurfaceVariant
+        isLive -> MaterialTheme.colorScheme.onError
+        else -> MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val description = when {
+        isMuted -> stringResource(R.string.voice_unmute)
+        isLive -> stringResource(R.string.voice_mute)
+        else -> stringResource(R.string.voice_status_connecting)
+    }
+    val badgeModifier = Modifier
+        .testTag("agents_nav_voice_badge")
+        .then(
+            if (isLive) {
+                Modifier.clickable(
+                    role = Role.Button,
+                    onClickLabel = description,
+                    onClick = onToggleMute,
+                )
+            } else {
+                Modifier.semantics(mergeDescendants = true) {}
+            },
+        )
+    Badge(
+        modifier = badgeModifier,
+        containerColor = containerColor,
+        contentColor = contentColor,
+    ) {
+        Icon(
+            painter = painterResource(if (isMuted) R.drawable.ic_mic_off else R.drawable.ic_mic),
+            contentDescription = description,
+            modifier = Modifier.size(12.dp),
+        )
     }
 }
 

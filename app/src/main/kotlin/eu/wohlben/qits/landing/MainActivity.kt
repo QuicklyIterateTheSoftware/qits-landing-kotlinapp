@@ -131,6 +131,7 @@ fun QitsUi(app: QitsApp) {
             webProxy = app.webProxy,
             webSession = app.webSession,
             voice = app.voice,
+            terminal = app.terminal,
             phone = home,
         )
     } else {
