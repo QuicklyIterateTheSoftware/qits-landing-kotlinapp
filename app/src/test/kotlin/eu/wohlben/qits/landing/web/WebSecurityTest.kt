@@ -348,4 +348,128 @@ class WebSecurityTest {
         assertEquals("false", voiceService.getAttribute("android:exported"))
         assertEquals("microphone", voiceService.getAttribute("android:foregroundServiceType"))
     }
+
+    @Test
+    fun `day and night theme resources and manifest configure dark-mode WebView propagation`() {
+        val builder = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+
+        val dayThemes = builder.parse(File("src/main/res/values/themes.xml"))
+        val dayStyles = dayThemes.getElementsByTagName("style")
+        val dayStyle = (0 until dayStyles.length)
+            .map { dayStyles.item(it) as Element }
+            .single { it.getAttribute("name") == "Theme.QitsLanding" }
+        assertEquals("android:Theme.Material.Light.NoActionBar", dayStyle.getAttribute("parent"))
+
+        val nightThemes = builder.parse(File("src/main/res/values-night/themes.xml"))
+        val nightStyles = nightThemes.getElementsByTagName("style")
+        val nightStyle = (0 until nightStyles.length)
+            .map { nightStyles.item(it) as Element }
+            .single { it.getAttribute("name") == "Theme.QitsLanding" }
+        assertEquals("android:Theme.Material.NoActionBar", nightStyle.getAttribute("parent"))
+
+        val manifest = builder.parse(File("src/main/AndroidManifest.xml"))
+        val application = manifest.getElementsByTagName("application").item(0) as Element
+        assertEquals("@style/Theme.QitsLanding", application.getAttribute("android:theme"))
+
+        val activities = manifest.getElementsByTagName("activity")
+        val mainActivity = (0 until activities.length)
+            .map { activities.item(it) as Element }
+            .single { it.getAttribute("android:name") == ".MainActivity" }
+        val configChanges = mainActivity.getAttribute("android:configChanges")
+            .split('|')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        assertFalse(
+            "uiMode" in configChanges,
+            "MainActivity must exclude uiMode from configChanges so dark theme toggles recreate it",
+        )
+    }
+
+    @Test
+    fun `dark mode policy disables algorithmic darkening whenever supported across API 29 to 37`() {
+        for (sdk in 29..37) {
+            for (supportsForceDark in listOf(false, true)) {
+                for (supportsForceDarkStrategy in listOf(false, true)) {
+                    assertEquals(
+                        WebDarkModeAction.DISABLE_ALGORITHMIC_DARKENING,
+                        WebDarkModePolicy.decide(
+                            sdkInt = sdk,
+                            supportsAlgorithmicDarkening = true,
+                            supportsForceDark = supportsForceDark,
+                            supportsForceDarkStrategy = supportsForceDarkStrategy,
+                        ),
+                        "Expected DISABLE_ALGORITHMIC_DARKENING for sdk=$sdk forceDark=$supportsForceDark strategy=$supportsForceDarkStrategy",
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `dark mode policy uses legacy web-theme-only force dark strictly on pre-Tiramisu when both features exist`() {
+        for (sdk in 29..32) {
+            assertEquals(
+                WebDarkModeAction.LEGACY_WEB_THEME_ONLY_FORCE_DARK,
+                WebDarkModePolicy.decide(
+                    sdkInt = sdk,
+                    supportsAlgorithmicDarkening = false,
+                    supportsForceDark = true,
+                    supportsForceDarkStrategy = true,
+                ),
+                "Expected LEGACY_WEB_THEME_ONLY_FORCE_DARK for sdk=$sdk",
+            )
+            // Missing FORCE_DARK_STRATEGY must not enable FORCE_DARK_AUTO (would allow algorithmic darkening).
+            assertEquals(
+                WebDarkModeAction.NONE,
+                WebDarkModePolicy.decide(
+                    sdkInt = sdk,
+                    supportsAlgorithmicDarkening = false,
+                    supportsForceDark = true,
+                    supportsForceDarkStrategy = false,
+                ),
+                "Expected NONE without FORCE_DARK_STRATEGY for sdk=$sdk",
+            )
+            assertEquals(
+                WebDarkModeAction.NONE,
+                WebDarkModePolicy.decide(
+                    sdkInt = sdk,
+                    supportsAlgorithmicDarkening = false,
+                    supportsForceDark = false,
+                    supportsForceDarkStrategy = true,
+                ),
+                "Expected NONE without FORCE_DARK for sdk=$sdk",
+            )
+            assertEquals(
+                WebDarkModeAction.NONE,
+                WebDarkModePolicy.decide(
+                    sdkInt = sdk,
+                    supportsAlgorithmicDarkening = false,
+                    supportsForceDark = false,
+                    supportsForceDarkStrategy = false,
+                ),
+                "Expected NONE when no dark-mode features exist for sdk=$sdk",
+            )
+        }
+    }
+
+    @Test
+    fun `dark mode policy never falls back to deprecated force-dark APIs on API 33 and above`() {
+        for (sdk in 33..37) {
+            for (supportsForceDark in listOf(false, true)) {
+                for (supportsForceDarkStrategy in listOf(false, true)) {
+                    assertEquals(
+                        WebDarkModeAction.NONE,
+                        WebDarkModePolicy.decide(
+                            sdkInt = sdk,
+                            supportsAlgorithmicDarkening = false,
+                            supportsForceDark = supportsForceDark,
+                            supportsForceDarkStrategy = supportsForceDarkStrategy,
+                        ),
+                        "Expected NONE for sdk=$sdk without ALGORITHMIC_DARKENING",
+                    )
+                }
+            }
+        }
+    }
 }

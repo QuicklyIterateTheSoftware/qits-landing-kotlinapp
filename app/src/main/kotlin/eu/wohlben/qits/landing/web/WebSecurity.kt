@@ -1,12 +1,14 @@
 package eu.wohlben.qits.landing.web
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.webkit.ServiceWorkerControllerCompat
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 
 /**
@@ -32,7 +34,46 @@ object WebSecurity {
             setSupportMultipleWindows(false)
             javaScriptCanOpenWindowsAutomatically = false
         }
+        configureDarkMode(webView.settings)
         hardenServiceWorkers()
+    }
+
+    /**
+     * Configures WebView dark-mode behavior so CSS `prefers-color-scheme` follows the app's
+     * day/night window theme (`android:isLightTheme`) without algorithmically inverting pages or
+     * elements that explicitly choose light mode (qits-6173).
+     */
+    fun configureDarkMode(settings: WebSettings) {
+        val action = WebDarkModePolicy.decide(
+            sdkInt = Build.VERSION.SDK_INT,
+            supportsAlgorithmicDarkening = WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING),
+            supportsForceDark = WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK),
+            supportsForceDarkStrategy = WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY),
+        )
+        when (action) {
+            WebDarkModeAction.DISABLE_ALGORITHMIC_DARKENING -> {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                    WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)
+                }
+            }
+            WebDarkModeAction.LEGACY_WEB_THEME_ONLY_FORCE_DARK -> {
+                applyLegacyWebThemeDarkMode(settings)
+            }
+            WebDarkModeAction.NONE -> Unit
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyLegacyWebThemeDarkMode(settings: WebSettings) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) {
+                WebSettingsCompat.setForceDark(settings, WebSettingsCompat.FORCE_DARK_AUTO)
+                WebSettingsCompat.setForceDarkStrategy(
+                    settings,
+                    WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY,
+                )
+            }
+        }
     }
 
     fun hardenServiceWorkers() {
@@ -61,6 +102,32 @@ open class HardenedWebChromeClient : WebChromeClient() {
 
     override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
         callback.invoke(origin, false, false)
+    }
+}
+
+/** Pure-Kotlin policy deciding how an in-app WebView follows the system color scheme (qits-6173). */
+enum class WebDarkModeAction {
+    /** Disable algorithmic darkening; CSS `prefers-color-scheme` tracks `android:isLightTheme`. */
+    DISABLE_ALGORITHMIC_DARKENING,
+
+    /** Legacy pre-Tiramisu WebView without simplified dark mode: web-theme-only force dark. */
+    LEGACY_WEB_THEME_ONLY_FORCE_DARK,
+
+    /** Required dark-mode WebView features are unavailable; leave WebView defaults untouched. */
+    NONE,
+}
+
+object WebDarkModePolicy {
+    fun decide(
+        sdkInt: Int,
+        supportsAlgorithmicDarkening: Boolean,
+        supportsForceDark: Boolean,
+        supportsForceDarkStrategy: Boolean,
+    ): WebDarkModeAction = when {
+        supportsAlgorithmicDarkening -> WebDarkModeAction.DISABLE_ALGORITHMIC_DARKENING
+        sdkInt < Build.VERSION_CODES.TIRAMISU && supportsForceDark && supportsForceDarkStrategy ->
+            WebDarkModeAction.LEGACY_WEB_THEME_ONLY_FORCE_DARK
+        else -> WebDarkModeAction.NONE
     }
 }
 

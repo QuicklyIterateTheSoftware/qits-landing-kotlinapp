@@ -31,6 +31,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -116,6 +117,8 @@ private fun ProxiedWebView(
     val proxyReady = proxyPort != null && appliedPort == proxyPort
     var created by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf<WebView?>(null) }
+    var lastBackgroundColor by remember { mutableStateOf<Int?>(null) }
+    val webBackgroundColor = MaterialTheme.colorScheme.background.toArgb()
     val client = remember(onCancel) { CallbackClient(onNavigation, onPageFailed, onRendererGone = { page?.destroy(); page = null; onCancel() }) }
 
     LaunchedEffect(proxyReady) {
@@ -133,6 +136,8 @@ private fun ProxiedWebView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
                 WebView(context).apply {
+                    setBackgroundColor(webBackgroundColor)
+                    lastBackgroundColor = webBackgroundColor
                     WebSecurity.harden(this)
                     webViewClient = client
                     webChromeClient = HardenedWebChromeClient()
@@ -140,8 +145,15 @@ private fun ProxiedWebView(
                     page = this
                 }
             },
+            update = { webView ->
+                if (lastBackgroundColor != webBackgroundColor) {
+                    webView.setBackgroundColor(webBackgroundColor)
+                    lastBackgroundColor = webBackgroundColor
+                }
+            },
             onRelease = {
                 page = null
+                lastBackgroundColor = null
                 it.destroy()
             },
         )

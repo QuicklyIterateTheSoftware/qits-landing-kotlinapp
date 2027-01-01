@@ -130,6 +130,7 @@ fun WebAppScreen(
     val latestOnWebViewChanged by rememberUpdatedState(onWebViewChanged)
     val spinnerColor = MaterialTheme.colorScheme.primary.toArgb()
     val spinnerBackground = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
+    val webBackgroundColor = MaterialTheme.colorScheme.background.toArgb()
 
     var recreateCount by remember { mutableIntStateOf(0) }
     var downloadUnsupported by remember { mutableStateOf(false) }
@@ -200,6 +201,7 @@ fun WebAppScreen(
         host.refreshLayout?.isEnabled = false
         val view = host.webView ?: return
         host.webView = null
+        host.lastBackgroundColor = null
         host.isOnline = false
         host.lastOnlinePort = null
         latestOnWebViewChanged(null)
@@ -288,6 +290,7 @@ fun WebAppScreen(
         activeProxyPort: Int?,
         isProxyReady: Boolean,
         request: Pair<Long, String>?,
+        backgroundColor: Int,
     ) {
         if (request != null && request.first != host.handledNavigateSeq) {
             host.handledNavigateSeq = request.first
@@ -297,6 +300,7 @@ fun WebAppScreen(
         val existing = host.webView
         if (existing == null) {
             val created = WebView(container.context).apply {
+                setBackgroundColor(backgroundColor)
                 WebSecurity.harden(this)
                 webViewClient = LandingWebViewClient(
                     domain = domain,
@@ -314,6 +318,7 @@ fun WebAppScreen(
                             host.refreshLayout?.isRefreshing = false
                             host.refreshLayout?.isEnabled = false
                             host.webView = null
+                            host.lastBackgroundColor = null
                             host.isOnline = false
                             host.lastOnlinePort = null
                             latestOnWebViewChanged(null)
@@ -376,6 +381,7 @@ fun WebAppScreen(
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
             )
             host.webView = created
+            host.lastBackgroundColor = backgroundColor
             host.isOnline = true
             host.lastOnlinePort = activeProxyPort
             latestOnWebViewChanged(created)
@@ -385,6 +391,10 @@ fun WebAppScreen(
                 created.loadUrl(target)
             }
         } else {
+            if (host.lastBackgroundColor != backgroundColor) {
+                existing.setBackgroundColor(backgroundColor)
+                host.lastBackgroundColor = backgroundColor
+            }
             val target = host.pendingUrl
             if (target != null) {
                 host.pendingUrl = null
@@ -428,7 +438,7 @@ fun WebAppScreen(
                 refreshLayout.setProgressBackgroundColorSchemeColor(spinnerBackground)
                 host.currentUrl = url
                 host.activeVoiceAgentId = normalizedVoiceAgentId
-                syncWebView(refreshLayout.contentFrame, proxyPort, proxyReady, navigateRequest)
+                syncWebView(refreshLayout.contentFrame, proxyPort, proxyReady, navigateRequest, webBackgroundColor)
                 val canRefresh = visible && proxyReady && host.webView != null && !host.destroyedBySession
                 refreshLayout.isEnabled = canRefresh
                 if (!canRefresh) {
@@ -483,6 +493,7 @@ fun WebAppScreen(
 
 private class WebViewHost {
     var webView: WebView? = null
+    var lastBackgroundColor: Int? = null
     var refreshLayout: WebViewSwipeRefreshLayout? = null
     var isOnline: Boolean = false
     var lastOnlinePort: Int? = null
