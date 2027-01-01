@@ -35,6 +35,8 @@ import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.EnrollState
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.update.ReleaseNotesResult
+import eu.wohlben.qits.landing.update.ReleaseVersionsResult
+import eu.wohlben.qits.landing.update.SingleVersionNotesResult
 import eu.wohlben.qits.landing.update.UpdateState
 import eu.wohlben.qits.landing.update.UpdatedInfo
 import java.time.LocalTime
@@ -72,6 +74,10 @@ fun HomeScreen(
     onLoadReleaseNotes: suspend (previousVersion: String?, newVersion: String) -> ReleaseNotesResult = { _, _ ->
         ReleaseNotesResult.Empty
     },
+    onListReleaseVersions: suspend () -> ReleaseVersionsResult = { ReleaseVersionsResult.Empty },
+    onLoadVersionReleaseNotes: suspend (version: String, publishedAt: String?) -> SingleVersionNotesResult = { _, _ ->
+        SingleVersionNotesResult.Empty
+    },
 ) {
     // Keyed on foregrounds: when the app last came to the front.
     var refreshedAt by remember { mutableStateOf<LocalTime?>(null) }
@@ -83,6 +89,8 @@ fun HomeScreen(
         ReleaseNotesDialog(
             request = request,
             load = onLoadReleaseNotes,
+            listVersions = onListReleaseVersions,
+            loadVersion = onLoadVersionReleaseNotes,
             onDismiss = { releaseNotesRequest = null },
         )
     }

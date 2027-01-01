@@ -268,6 +268,81 @@ class ReleaseNotesClientTest {
     }
 
     @Test
+    fun `sortVersionsNewestFirst deduplicates, sorts numeric CalVer descending, and places non-CalVer last`() {
+        val sorted = sortVersionsNewestFirst(
+            listOf(
+                ReleaseVersionSummary("2026.919.80759", "2026-09-19T08:07:59Z"),
+                ReleaseVersionSummary("dev", null),
+                ReleaseVersionSummary("2027.101.905", "2027-01-01T00:09:05Z"),
+                ReleaseVersionSummary("2027.101.1532", "2027-01-01T00:15:32Z"),
+                ReleaseVersionSummary("2027.101.1532", "2027-01-01T00:15:32Z"),
+                ReleaseVersionSummary("2026.1102.235059", "2026-11-02T23:50:59Z"),
+                ReleaseVersionSummary("qa", null),
+            ),
+        )
+
+        assertEquals(
+            listOf("2027.101.1532", "2027.101.905", "2026.1102.235059", "2026.919.80759", "dev", "qa"),
+            sorted.map { it.version },
+        )
+    }
+
+    @Test
+    fun `listAllVersions returns all sorted versions without delta cap and maps 404, 401, and errors`() = runTest {
+        val many = (1..60).map { i -> "2027.101.$i" to "2027-01-01T00:00:00Z" }.toTypedArray()
+        server.enqueue(MockResponse.Builder().code(200).body(versionsJson(*many)).build())
+
+        val loaded = assertInstanceOf(ReleaseVersionsResult.Loaded::class.java, client().listAllVersions())
+        assertEquals(60, loaded.versions.size)
+        assertEquals("2027.101.60", loaded.versions.first().version)
+        assertEquals("2027.101.1", loaded.versions.last().version)
+
+        server.enqueue(MockResponse.Builder().code(404).body("missing").build())
+        assertEquals(ReleaseVersionsResult.Empty, client().listAllVersions())
+
+        server.enqueue(MockResponse.Builder().code(401).body("unauthorized").build())
+        assertEquals(ReleaseVersionsResult.NeedsSignIn, client().listAllVersions())
+
+        server.enqueue(MockResponse.Builder().code(500).body("boom").build())
+        assertInstanceOf(ReleaseVersionsResult.Failed::class.java, client().listAllVersions())
+
+        server.enqueue(MockResponse.Builder().code(200).body("not-json").build())
+        assertInstanceOf(ReleaseVersionsResult.Failed::class.java, client().listAllVersions())
+
+        val broken = OkHttpClient.Builder().addInterceptor(Interceptor { throw IOException("offline") }).build()
+        assertInstanceOf(ReleaseVersionsResult.Failed::class.java, client(broken).listAllVersions())
+    }
+
+    @Test
+    fun `fetchSingleVersion strips machine footer and maps 404, 401, and errors`() = runTest {
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("## Features\n\n- Single entry\n\nassociated tickets: `qits-6138`\n")
+                .build(),
+        )
+        val loaded = assertInstanceOf(
+            SingleVersionNotesResult.Loaded::class.java,
+            client().fetchSingleVersion("2027.101.1532", "2027-01-01T00:15:32Z"),
+        )
+        assertEquals("2027.101.1532", loaded.entry.version)
+        assertEquals("2027-01-01T00:15:32Z", loaded.entry.publishedAt)
+        assertEquals("## Features\n\n- Single entry", loaded.entry.markdown)
+
+        server.enqueue(MockResponse.Builder().code(404).body("missing").build())
+        assertEquals(SingleVersionNotesResult.Empty, client().fetchSingleVersion("2027.101.1532"))
+
+        server.enqueue(MockResponse.Builder().code(401).body("unauthorized").build())
+        assertEquals(SingleVersionNotesResult.NeedsSignIn, client().fetchSingleVersion("2027.101.1532"))
+
+        server.enqueue(MockResponse.Builder().code(502).body("bad gateway").build())
+        assertInstanceOf(SingleVersionNotesResult.Failed::class.java, client().fetchSingleVersion("2027.101.1532"))
+
+        val broken = OkHttpClient.Builder().addInterceptor(Interceptor { throw IOException("reset") }).build()
+        assertInstanceOf(SingleVersionNotesResult.Failed::class.java, client(broken).fetchSingleVersion("2027.101.1532"))
+    }
+
+    @Test
     fun `parseMarkdownBlocks and renderInlineMarkdown handle headings, bullets, rules, and spans`() {
         val blocks = parseMarkdownBlocks(
             """
@@ -285,8 +360,8 @@ class ReleaseNotesClientTest {
         assertEquals(
             listOf(
                 MarkdownBlock.Heading(2, "Features"),
-                MarkdownBlock.Bullet("Added `Release notes` for **updates**"),
-                MarkdownBlock.Bullet("_No other changes._"),
+                MarkdownBlock.BulletItem("Added `Release notes` for **updates**", indentLevel = 0),
+                MarkdownBlock.BulletItem("_No other changes._", indentLevel = 0),
                 MarkdownBlock.Rule,
                 MarkdownBlock.Paragraph("Plain paragraph line."),
             ),

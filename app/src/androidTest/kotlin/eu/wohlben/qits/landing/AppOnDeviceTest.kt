@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.core.content.edit
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.test.platform.app.InstrumentationRegistry
@@ -337,6 +338,40 @@ class AppOnDeviceTest {
         compose.onNodeWithTag("release_notes_close").performClick()
         compose.waitUntilDoesNotExist(hasTestTag("release_notes_dialog"), WAIT)
         compose.onNodeWithText(notice).assertIsDisplayed()
+    }
+
+    /** qits-6138: tapping Older releases reveals published versions outside the initial delta. */
+    @Test
+    fun olderReleasesRevealsVersionsOutsideTheInitialDeltaWithoutRefetching() {
+        knownVersion(1, "2026.1231.212113")
+        prepareEstate()
+        start<CalVerUpdatedApp>()
+
+        openPhoneTab()
+        awaitText(context.getString(R.string.updated_to, "2027.101.1532"))
+        compose.onNodeWithTag("updated_release_notes").performScrollTo().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_content"), WAIT)
+        awaitText("Added multi-version release notes")
+        compose.onNodeWithText("Previous baseline fix", substring = true).assertDoesNotExist()
+
+        compose.onNodeWithTag("release_notes_older").assertIsDisplayed().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_older_list"), WAIT)
+        awaitText(context.getString(R.string.release_notes_all_releases))
+
+        compose.onNodeWithTag("release_notes_older_list").performScrollToKey("2026.1231.212113")
+        awaitText("Previous baseline fix")
+        compose.onNodeWithTag("release_notes_older_list").performScrollToKey("2.0")
+        awaitText("Updated to 2.0")
+
+        // Versions already loaded in Delta mode were reused rather than fetched a second time.
+        assertEquals(
+            1,
+            estate.count("GET ${FakeEstate.CHANGELOG_VERSIONS}/-/2027.101.1532/CHANGELOG.md"),
+        )
+        assertEquals(
+            1,
+            estate.count("GET ${FakeEstate.CHANGELOG_VERSIONS}/-/2027.101.905/CHANGELOG.md"),
+        )
     }
 
     /** qits-5070: a start in the background, which only delivers the install's result, keeps the notice. */

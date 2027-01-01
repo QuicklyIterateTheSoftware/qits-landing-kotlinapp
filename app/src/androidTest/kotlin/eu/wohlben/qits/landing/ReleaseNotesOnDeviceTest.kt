@@ -1,6 +1,7 @@
 package eu.wohlben.qits.landing
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.EnrollState
@@ -20,18 +22,23 @@ import eu.wohlben.qits.landing.ui.QitsTheme
 import eu.wohlben.qits.landing.update.APK_NAME
 import eu.wohlben.qits.landing.update.ApkRelease
 import eu.wohlben.qits.landing.update.ReleaseNotesResult
+import eu.wohlben.qits.landing.update.ReleaseVersionSummary
+import eu.wohlben.qits.landing.update.ReleaseVersionsResult
+import eu.wohlben.qits.landing.update.SingleVersionNotesResult
 import eu.wohlben.qits.landing.update.UpdateState
 import eu.wohlben.qits.landing.update.UpdatedInfo
 import eu.wohlben.qits.landing.update.VersionReleaseNotes
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Compose UI checks for the Release notes buttons on [UpdatedCard] and [UpdateOffer] and every
- * state of [ReleaseNotesDialog] (qits-6110).
+ * Compose UI checks for the Release notes buttons on [UpdatedCard] and [UpdateOffer], Markdown
+ * rendering, and the lazily paginated Older releases view in [ReleaseNotesDialog] (qits-6110, qits-6138).
  */
 @OptIn(ExperimentalTestApi::class)
 class ReleaseNotesOnDeviceTest {
@@ -54,6 +61,10 @@ class ReleaseNotesOnDeviceTest {
         onDismissUpdated: () -> Unit = {},
         onAcceptUpdate: () -> Unit = {},
         onLoadReleaseNotes: suspend (String?, String) -> ReleaseNotesResult,
+        onListReleaseVersions: suspend () -> ReleaseVersionsResult = { ReleaseVersionsResult.Empty },
+        onLoadVersionReleaseNotes: suspend (String, String?) -> SingleVersionNotesResult = { _, _ ->
+            SingleVersionNotesResult.Empty
+        },
     ) {
         compose.setContent {
             QitsTheme {
@@ -75,6 +86,8 @@ class ReleaseNotesOnDeviceTest {
                     updated = updated,
                     onDismissUpdated = onDismissUpdated,
                     onLoadReleaseNotes = onLoadReleaseNotes,
+                    onListReleaseVersions = onListReleaseVersions,
+                    onLoadVersionReleaseNotes = onLoadVersionReleaseNotes,
                 )
             }
         }
@@ -116,6 +129,7 @@ class ReleaseNotesOnDeviceTest {
         compose.onNodeWithText("2026.1231.212113 → 2027.101.1532").assertIsDisplayed()
         compose.onNodeWithText("Added multi-version release notes", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Fixed reconnect loop", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("release_notes_older").assertIsDisplayed()
 
         compose.onNodeWithTag("release_notes_close").performClick()
         compose.waitUntilDoesNotExist(hasTestTag("release_notes_dialog"), WAIT)
@@ -149,6 +163,187 @@ class ReleaseNotesOnDeviceTest {
         assertEquals(listOf("2026.1231.212113" to "2027.101.1532"), requests)
         compose.onNodeWithText(compose.activity.getString(R.string.update_accept)).performScrollTo().performClick()
         assertEquals(1, accepted)
+    }
+
+    @Test
+    fun dialogRendersRichMarkdownWithoutRawLinkSyntax() {
+        val richMarkdown = """
+            # qits-landing-kotlinapp 2027.101.1532
+
+            ## Tickets
+
+            - [`qits-6129`](https://qits.wohlben.eu/projects/qits/work/detail/qits-6129) — Add **pull-to-refresh**
+              - Nested detail with _italic_ and `inline_code`
+
+            1. First ordered step
+            2. Second ordered step
+
+            > Quoted highlight
+
+            ```kotlin
+            val ready = true
+            ```
+        """.trimIndent()
+
+        showHome(
+            updated = UpdatedInfo(version = "2027.101.1532", previousVersion = "2027.101.905"),
+            onLoadReleaseNotes = { _, _ ->
+                ReleaseNotesResult.Loaded(
+                    listOf(VersionReleaseNotes("2027.101.1532", null, richMarkdown)),
+                )
+            },
+        )
+
+        compose.onNodeWithTag("updated_release_notes").performScrollTo().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_content"), WAIT)
+
+        compose.onNodeWithText("qits-6129 — Add pull-to-refresh").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Nested detail with italic and inline_code").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("First ordered step").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Quoted highlight").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("val ready = true").performScrollTo().assertIsDisplayed()
+        // Raw Markdown link syntax must never leak onto screen.
+        compose.onNodeWithText("https://qits.wohlben.eu", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("[`qits-6129`]", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun olderReleasesButtonSitsBesideCloseAndLazilyFetchesOnScrollReusingDeltaCache() {
+        val versions = (1..12).map { i ->
+            ReleaseVersionSummary("2027.101.${i * 100}", "2027-01-01T00:00:00Z")
+        }
+        val fetched = CopyOnWriteArrayList<String>()
+
+        showHome(
+            updated = UpdatedInfo(version = "2027.101.1200", previousVersion = "2027.101.1100"),
+            onLoadReleaseNotes = { _, _ ->
+                ReleaseNotesResult.Loaded(
+                    listOf(
+                        VersionReleaseNotes(
+                            version = "2027.101.1200",
+                            publishedAt = "2027-01-01T00:00:00Z",
+                            markdown = "## Features\n\n- Preloaded newest entry",
+                        ),
+                    ),
+                )
+            },
+            onListReleaseVersions = { ReleaseVersionsResult.Loaded(versions) },
+            onLoadVersionReleaseNotes = { version, publishedAt ->
+                fetched += version
+                SingleVersionNotesResult.Loaded(
+                    VersionReleaseNotes(
+                        version = version,
+                        publishedAt = publishedAt,
+                        markdown = "- Lazy changelog body for $version",
+                    ),
+                )
+            },
+        )
+
+        compose.onNodeWithTag("updated_release_notes").performScrollTo().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_content"), WAIT)
+
+        val olderBtn = compose.onNodeWithTag("release_notes_older").assertIsDisplayed()
+        val closeBtn = compose.onNodeWithTag("release_notes_close").assertIsDisplayed()
+        assertTrue(olderBtn.getUnclippedBoundsInRoot().right <= closeBtn.getUnclippedBoundsInRoot().left + 4.dp)
+
+        olderBtn.performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_older_list"), WAIT)
+        compose.onNodeWithText(compose.activity.getString(R.string.release_notes_all_releases)).assertIsDisplayed()
+        compose.onNodeWithTag("release_notes_older").assertDoesNotExist()
+
+        // Newest pre-seeded entry renders immediately and is NOT re-fetched.
+        compose.waitUntilAtLeastOneExists(hasText("Preloaded newest entry", substring = true), WAIT)
+        compose.waitUntilAtLeastOneExists(hasText("Lazy changelog body for 2027.101.1100", substring = true), WAIT)
+        assertFalse("Pre-seeded newest version must not be re-fetched", "2027.101.1200" in fetched)
+        // Far-down version must NOT be fetched eagerly before scrolling.
+        assertFalse("Far-down version must stay unfetched before scrolling", "2027.101.100" in fetched)
+
+        // Scroll to the bottom version and verify it loads on demand.
+        compose.onNodeWithTag("release_notes_older_list").performScrollToKey("2027.101.100")
+        compose.waitUntilAtLeastOneExists(hasText("Lazy changelog body for 2027.101.100", substring = true), WAIT)
+        assertEquals(1, fetched.count { it == "2027.101.100" })
+        assertFalse("2027.101.1200" in fetched)
+    }
+
+    @Test
+    fun olderReleasesHandlesListAndPerVersionLoadingEmptySignInAndRetryStates() {
+        val listGate = CompletableDeferred<ReleaseVersionsResult>()
+        val itemGate = CompletableDeferred<SingleVersionNotesResult>()
+        var listCalls = 0
+        var v2Calls = 0
+
+        showHome(
+            updated = UpdatedInfo(version = "2027.101.400", previousVersion = null),
+            onLoadReleaseNotes = { _, _ -> ReleaseNotesResult.Empty },
+            onListReleaseVersions = {
+                listCalls++
+                when (listCalls) {
+                    1 -> listGate.await()
+                    2 -> ReleaseVersionsResult.Loaded(
+                        listOf(
+                            ReleaseVersionSummary("2027.101.400", null),
+                            ReleaseVersionSummary("2027.101.300", null),
+                            ReleaseVersionSummary("2027.101.200", null),
+                            ReleaseVersionSummary("2027.101.100", null),
+                        ),
+                    )
+                    3 -> ReleaseVersionsResult.Empty
+                    else -> ReleaseVersionsResult.NeedsSignIn
+                }
+            },
+            onLoadVersionReleaseNotes = { version, _ ->
+                when (version) {
+                    "2027.101.400" -> {
+                        v2Calls++
+                        if (v2Calls == 1) itemGate.await() else SingleVersionNotesResult.Loaded(
+                            VersionReleaseNotes(version, null, "- Item recovered"),
+                        )
+                    }
+                    "2027.101.300" -> SingleVersionNotesResult.Empty
+                    "2027.101.200" -> SingleVersionNotesResult.NeedsSignIn
+                    else -> SingleVersionNotesResult.Loaded(VersionReleaseNotes(version, null, "- Loaded"))
+                }
+            },
+        )
+
+        // Open dialog (delta is Empty; Older releases button is still available).
+        compose.onNodeWithTag("updated_release_notes").performScrollTo().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_empty"), WAIT)
+        compose.onNodeWithTag("release_notes_older").assertIsDisplayed().performClick()
+
+        // Version list loading -> failed -> retry -> loaded.
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_loading"), WAIT)
+        listGate.complete(ReleaseVersionsResult.Failed("HTTP 503"))
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_error"), WAIT)
+        compose.onNodeWithTag("release_notes_retry").performClick()
+
+        // Per-version loading -> failed -> retry -> loaded, alongside empty & sign-in versions.
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_older_list"), WAIT)
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_version_loading_2027.101.400"), WAIT)
+        itemGate.complete(SingleVersionNotesResult.Failed("timeout"))
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_version_error_2027.101.400"), WAIT)
+        compose.onNodeWithTag("release_notes_version_retry_2027.101.400").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Item recovered", substring = true), WAIT)
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_version_empty_2027.101.300"), WAIT)
+        compose.onNodeWithTag("release_notes_older_list").performScrollToKey("2027.101.200")
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_version_needs_sign_in_2027.101.200"), WAIT)
+
+        // Reopen and switch to Older -> Empty list.
+        compose.onNodeWithTag("release_notes_close").performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("release_notes_dialog"), WAIT)
+        compose.onNodeWithTag("updated_release_notes").performScrollTo().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_older"), WAIT)
+        compose.onNodeWithTag("release_notes_older").performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_empty"), WAIT)
+
+        // Reopen and switch to Older -> NeedsSignIn list.
+        compose.onNodeWithTag("release_notes_close").performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("release_notes_dialog"), WAIT)
+        compose.onNodeWithTag("updated_release_notes").performScrollTo().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_older"), WAIT)
+        compose.onNodeWithTag("release_notes_older").performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_needs_sign_in"), WAIT)
     }
 
     @Test

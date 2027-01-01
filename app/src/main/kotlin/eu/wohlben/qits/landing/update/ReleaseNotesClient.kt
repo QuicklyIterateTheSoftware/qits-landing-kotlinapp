@@ -2,10 +2,18 @@ package eu.wohlben.qits.landing.update
 
 import eu.wohlben.qits.landing.auth.NotSignedInException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -56,12 +64,72 @@ data class VersionReleaseNotes(
     val markdown: String,
 )
 
+/** Summary of one published release version listed by qits-artifacts. */
+data class ReleaseVersionSummary(
+    val version: String,
+    val publishedAt: String?,
+)
+
 /** Outcome of loading multi-version delta release notes from qits-artifacts. */
 sealed interface ReleaseNotesResult {
     data class Loaded(val entries: List<VersionReleaseNotes>) : ReleaseNotesResult
     data object Empty : ReleaseNotesResult
     data object NeedsSignIn : ReleaseNotesResult
     data class Failed(val reason: String) : ReleaseNotesResult
+}
+
+/** Outcome of listing all published changelog versions from qits-artifacts. */
+sealed interface ReleaseVersionsResult {
+    data class Loaded(val versions: List<ReleaseVersionSummary>) : ReleaseVersionsResult
+    data object Empty : ReleaseVersionsResult
+    data object NeedsSignIn : ReleaseVersionsResult
+    data class Failed(val reason: String) : ReleaseVersionsResult
+}
+
+/** Outcome of loading a single version's changelog from qits-artifacts. */
+sealed interface SingleVersionNotesResult {
+    data class Loaded(val entry: VersionReleaseNotes) : SingleVersionNotesResult
+    data object Empty : SingleVersionNotesResult
+    data object NeedsSignIn : SingleVersionNotesResult
+    data class Failed(val reason: String) : SingleVersionNotesResult
+}
+
+/** Loading state of the all-releases version index. */
+sealed interface OlderVersionsState {
+    data object Loading : OlderVersionsState
+    data object Empty : OlderVersionsState
+    data object NeedsSignIn : OlderVersionsState
+    data class Failed(val reason: String) : OlderVersionsState
+    data class Loaded(val versions: List<ReleaseVersionSummary>) : OlderVersionsState
+}
+
+/** Loading state of one version's changelog inside the Older releases list. */
+sealed interface VersionNotesState {
+    data object Idle : VersionNotesState
+    data object Loading : VersionNotesState
+    data class Loaded(val entry: VersionReleaseNotes) : VersionNotesState
+    data object Empty : VersionNotesState
+    data object NeedsSignIn : VersionNotesState
+    data class Failed(val reason: String) : VersionNotesState
+}
+
+/** Immutable snapshot observed by the UI for the Older releases view. */
+data class OlderReleasesUiState(
+    val versions: OlderVersionsState = OlderVersionsState.Loading,
+    val notesByVersion: Map<String, VersionNotesState> = emptyMap(),
+)
+
+/**
+ * Deduplicates [versions] by version string and orders numeric [CalVer] entries newest-first,
+ * placing any non-CalVer versions after CalVer entries in their original order.
+ */
+internal fun sortVersionsNewestFirst(
+    versions: List<ReleaseVersionSummary>,
+): List<ReleaseVersionSummary> {
+    val unique = versions.distinctBy { it.version }
+    val (calVer, other) = unique.partition { CalVer.parse(it.version) != null }
+    val sortedCalVer = calVer.sortedByDescending { CalVer.parse(it.version)!! }
+    return sortedCalVer + other
 }
 
 @Serializable
@@ -179,6 +247,36 @@ class ReleaseNotesClient(
             }
         }
         return if (entries.isEmpty()) ReleaseNotesResult.Empty else ReleaseNotesResult.Loaded(entries)
+    }
+
+    /** Lists all published changelog versions ordered newest-first by numeric [CalVer]. */
+    suspend fun listAllVersions(): ReleaseVersionsResult = when (val result = listVersions()) {
+        is ListOutcome.Ok -> {
+            val sorted = sortVersionsNewestFirst(
+                result.versions.map { ReleaseVersionSummary(it.version, it.publishedAt) },
+            )
+            if (sorted.isEmpty()) ReleaseVersionsResult.Empty else ReleaseVersionsResult.Loaded(sorted)
+        }
+        ListOutcome.Empty -> ReleaseVersionsResult.Empty
+        ListOutcome.NeedsSignIn -> ReleaseVersionsResult.NeedsSignIn
+        is ListOutcome.Failed -> ReleaseVersionsResult.Failed(result.reason)
+    }
+
+    /** Fetches and cleans a single version's changelog markdown. */
+    suspend fun fetchSingleVersion(
+        version: String,
+        publishedAt: String? = null,
+    ): SingleVersionNotesResult = when (val file = fetchVersion(version)) {
+        is FileOutcome.Ok -> SingleVersionNotesResult.Loaded(
+            VersionReleaseNotes(
+                version = version,
+                publishedAt = publishedAt,
+                markdown = stripMachineFooter(file.markdown),
+            ),
+        )
+        FileOutcome.NotFound -> SingleVersionNotesResult.Empty
+        FileOutcome.NeedsSignIn -> SingleVersionNotesResult.NeedsSignIn
+        is FileOutcome.Failed -> SingleVersionNotesResult.Failed(file.reason)
     }
 
     internal suspend fun listVersions(): ListOutcome {
@@ -303,4 +401,155 @@ private fun Response.readLimitedUtf8(maxBytes: Int): String {
     }
     val text = out.toByteArray().toString(Charsets.UTF_8)
     return if (truncated) "$text\n…" else text
+}
+
+/**
+ * Pure coroutine-driven lazy pagination controller for the Older releases view.
+ *
+ * Pre-seeds its cache from [initialEntries] (already fetched in Delta mode), lists all published
+ * versions newest-first, and fetches changelogs on demand only for the visible range plus
+ * [prefetchAhead] approaching items with deduplication and bounded concurrency ([maxConcurrency]).
+ * Never auto-retries [VersionNotesState.Failed] items on scroll; callers trigger explicit retries
+ * via [retryVersions] and [retryVersion].
+ */
+class OlderReleasesController(
+    private val scope: CoroutineScope,
+    private val listVersions: suspend () -> ReleaseVersionsResult,
+    private val loadVersion: suspend (version: String, publishedAt: String?) -> SingleVersionNotesResult,
+    initialEntries: List<VersionReleaseNotes> = emptyList(),
+    private val prefetchAhead: Int = PREFETCH_AHEAD,
+    maxConcurrency: Int = MAX_CONCURRENCY,
+) {
+    private val lock = Any()
+    private val semaphore = Semaphore(maxConcurrency)
+    private val inFlightVersions = mutableSetOf<String>()
+    private var versionsJob: Job? = null
+
+    private val _state = MutableStateFlow(
+        OlderReleasesUiState(
+            versions = OlderVersionsState.Loading,
+            notesByVersion = initialEntries.associate { it.version to VersionNotesState.Loaded(it) },
+        ),
+    )
+    val state: StateFlow<OlderReleasesUiState> = _state.asStateFlow()
+
+    /** Starts loading the published version list once. */
+    fun start() {
+        synchronized(lock) {
+            if (versionsJob != null || _state.value.versions !is OlderVersionsState.Loading) return
+            launchVersionsLoadLocked()
+        }
+    }
+
+    /** Retries loading the published version list after a failure. */
+    fun retryVersions() {
+        synchronized(lock) {
+            if (versionsJob?.isActive == true) return
+            _state.update { it.copy(versions = OlderVersionsState.Loading) }
+            launchVersionsLoadLocked()
+        }
+    }
+
+    /**
+     * Triggers lazy changelog fetches for [VersionNotesState.Idle] items in
+     * `firstVisibleIndex..(lastVisibleIndex + prefetchAhead)`.
+     */
+    fun onVisibleRangeChanged(firstVisibleIndex: Int, lastVisibleIndex: Int) {
+        synchronized(lock) {
+            val loaded = _state.value.versions as? OlderVersionsState.Loaded ?: return
+            if (loaded.versions.isEmpty() || lastVisibleIndex < firstVisibleIndex) return
+            val start = firstVisibleIndex.coerceAtLeast(0)
+            val end = (lastVisibleIndex + prefetchAhead).coerceAtMost(loaded.versions.lastIndex)
+            if (start > end) return
+            for (index in start..end) {
+                val summary = loaded.versions[index]
+                val current = _state.value.notesByVersion[summary.version] ?: VersionNotesState.Idle
+                if (current == VersionNotesState.Idle) {
+                    scheduleFetchLocked(summary)
+                }
+            }
+        }
+    }
+
+    /** Explicitly retries a single version after a failure (or if still idle / needs sign-in). */
+    fun retryVersion(version: String) {
+        synchronized(lock) {
+            val loaded = _state.value.versions as? OlderVersionsState.Loaded ?: return
+            val summary = loaded.versions.find { it.version == version } ?: return
+            val current = _state.value.notesByVersion[version] ?: VersionNotesState.Idle
+            if (current is VersionNotesState.Loading || current is VersionNotesState.Loaded) return
+            scheduleFetchLocked(summary)
+        }
+    }
+
+    private fun launchVersionsLoadLocked() {
+        versionsJob = scope.launch {
+            try {
+                val result = listVersions()
+                val nextVersions = when (result) {
+                    is ReleaseVersionsResult.Loaded -> {
+                        val sorted = sortVersionsNewestFirst(result.versions)
+                        if (sorted.isEmpty()) OlderVersionsState.Empty else OlderVersionsState.Loaded(sorted)
+                    }
+                    ReleaseVersionsResult.Empty -> OlderVersionsState.Empty
+                    ReleaseVersionsResult.NeedsSignIn -> OlderVersionsState.NeedsSignIn
+                    is ReleaseVersionsResult.Failed -> OlderVersionsState.Failed(result.reason)
+                }
+                synchronized(lock) {
+                    versionsJob = null
+                    _state.update { current ->
+                        if (nextVersions is OlderVersionsState.Loaded) {
+                            val merged = LinkedHashMap<String, VersionNotesState>(nextVersions.versions.size)
+                            for (summary in nextVersions.versions) {
+                                merged[summary.version] = current.notesByVersion[summary.version]
+                                    ?: VersionNotesState.Idle
+                            }
+                            current.copy(versions = nextVersions, notesByVersion = merged)
+                        } else {
+                            current.copy(versions = nextVersions)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                synchronized(lock) { versionsJob = null }
+                throw e
+            }
+        }
+    }
+
+    private fun scheduleFetchLocked(summary: ReleaseVersionSummary) {
+        val version = summary.version
+        if (version in inFlightVersions) return
+        inFlightVersions.add(version)
+        _state.update { current ->
+            current.copy(notesByVersion = current.notesByVersion + (version to VersionNotesState.Loading))
+        }
+        scope.launch {
+            try {
+                val result = semaphore.withPermit {
+                    loadVersion(version, summary.publishedAt)
+                }
+                val nextState = when (result) {
+                    is SingleVersionNotesResult.Loaded -> VersionNotesState.Loaded(result.entry)
+                    SingleVersionNotesResult.Empty -> VersionNotesState.Empty
+                    SingleVersionNotesResult.NeedsSignIn -> VersionNotesState.NeedsSignIn
+                    is SingleVersionNotesResult.Failed -> VersionNotesState.Failed(result.reason)
+                }
+                synchronized(lock) {
+                    inFlightVersions.remove(version)
+                    _state.update { current ->
+                        current.copy(notesByVersion = current.notesByVersion + (version to nextState))
+                    }
+                }
+            } catch (e: CancellationException) {
+                synchronized(lock) { inFlightVersions.remove(version) }
+                throw e
+            }
+        }
+    }
+
+    companion object {
+        const val PREFETCH_AHEAD = 1
+        const val MAX_CONCURRENCY = 2
+    }
 }

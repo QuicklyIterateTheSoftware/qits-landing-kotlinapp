@@ -117,6 +117,8 @@ fun QitsUi(app: QitsApp) {
             updated = updated,
             onDismissUpdated = app.updatedNotice::dismiss,
             onLoadReleaseNotes = app.releaseNotes::fetch,
+            onListReleaseVersions = app.releaseNotes::listAllVersions,
+            onLoadVersionReleaseNotes = app.releaseNotes::fetchSingleVersion,
         )
     }
     if (enroll is EnrollState.Enrolled && session == SessionState.SignedIn) {
