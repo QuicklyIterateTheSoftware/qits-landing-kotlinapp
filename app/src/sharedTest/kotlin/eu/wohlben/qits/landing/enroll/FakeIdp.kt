@@ -1,6 +1,6 @@
 package eu.wohlben.qits.landing.enroll
 
-import eu.wohlben.qits.landing.update.ApkStore
+import eu.wohlben.qits.integrations.android.update.ApkStore
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.Dns

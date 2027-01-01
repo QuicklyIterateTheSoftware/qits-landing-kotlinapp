@@ -28,7 +28,7 @@ import eu.wohlben.qits.landing.ui.HomeScreen
 import eu.wohlben.qits.landing.ui.PanesScreen
 import eu.wohlben.qits.landing.ui.SignInScreen
 import eu.wohlben.qits.landing.ui.QitsTheme
-import eu.wohlben.qits.landing.update.UpdateState
+import eu.wohlben.qits.integrations.android.update.UpdateState
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

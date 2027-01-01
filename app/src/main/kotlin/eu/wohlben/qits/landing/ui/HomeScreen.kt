@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -28,6 +29,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import eu.wohlben.qits.integrations.android.update.UpdateState
+import eu.wohlben.qits.integrations.android.update.UpdatedInfo
 import eu.wohlben.qits.landing.AppInfo
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.auth.SessionState
@@ -37,8 +40,6 @@ import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.update.ReleaseNotesResult
 import eu.wohlben.qits.landing.update.ReleaseVersionsResult
 import eu.wohlben.qits.landing.update.SingleVersionNotesResult
-import eu.wohlben.qits.landing.update.UpdateState
-import eu.wohlben.qits.landing.update.UpdatedInfo
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
@@ -284,10 +285,11 @@ private fun UpdateOffer(
     val text = when (update) {
         is UpdateState.Available -> stringResource(R.string.update_available, update.release.version)
         is UpdateState.NeedsPermission -> stringResource(R.string.update_needs_permission)
-        is UpdateState.Downloading -> stringResource(
-            R.string.update_downloading,
-            update.bytes * 100 / update.release.sizeBytes.coerceAtLeast(1),
-        )
+        is UpdateState.Downloading -> if (update.progress.totalBytes > 0L) {
+            stringResource(R.string.update_downloading, update.progress.percent)
+        } else {
+            stringResource(R.string.update_downloading_indeterminate)
+        }
         is UpdateState.Installing -> stringResource(R.string.update_installing, update.release.version)
         is UpdateState.Failed -> stringResource(R.string.update_failed, update.reason)
         UpdateState.NeedsSignIn -> stringResource(R.string.update_needs_sign_in)
@@ -301,6 +303,58 @@ private fun UpdateOffer(
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(text = text, style = MaterialTheme.typography.bodyMedium)
+            if (update is UpdateState.Downloading) {
+                val progress = update.progress
+                val fraction = determinateProgressFraction(progress)
+                if (fraction != null) {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth().testTag("update_download_progress"),
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().testTag("update_download_progress"),
+                    )
+                }
+                formatDownloadTransferLine(progress)?.let { transferLine ->
+                    Text(
+                        text = transferLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("update_download_transfer"),
+                    )
+                }
+                if (progress.totalSegments > 0) {
+                    Text(
+                        text = stringResource(
+                            R.string.update_downloading_segments,
+                            progress.verifiedSegments,
+                            progress.totalSegments,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("update_download_segments"),
+                    )
+                }
+                progress.retryingSegmentIndex?.let { segmentIndex ->
+                    val retryText = if (progress.maxRetries > 0) {
+                        stringResource(
+                            R.string.update_downloading_retrying,
+                            segmentIndex + 1,
+                            progress.retryAttempt,
+                            progress.maxRetries,
+                        )
+                    } else {
+                        stringResource(R.string.update_downloading_retrying_simple, segmentIndex + 1)
+                    }
+                    Text(
+                        text = retryText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.testTag("update_download_retrying"),
+                    )
+                }
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (update) {
                     is UpdateState.Available -> Button(onClick = onAccept) { Text(stringResource(R.string.update_accept)) }

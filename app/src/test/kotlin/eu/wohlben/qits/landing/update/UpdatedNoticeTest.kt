@@ -1,5 +1,8 @@
 package eu.wohlben.qits.landing.update
 
+import eu.wohlben.qits.integrations.android.update.KnownVersion
+import eu.wohlben.qits.integrations.android.update.UpdatedInfo
+import eu.wohlben.qits.integrations.android.update.UpdatedNotice
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test

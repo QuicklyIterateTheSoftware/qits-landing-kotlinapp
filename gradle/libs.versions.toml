@@ -20,6 +20,8 @@ coroutines = "1.11.0"
 kotlinxSerialization = "1.13.0"
 # The tunnel core (qits-network-access-tunnel-golib), an .aar in the platform's Maven repository.
 qitsTunnel = "2026.1228.63223"
+# Shared Android update library (qits-integrations-android-kotlinlib), an .aar in the platform's Maven repository.
+qitsIntegrationsAndroid = "2027.101.194241"
 junit = "5.14.5"
 # AndroidJUnitRunner for the instrumented tests; it brings JUnit 4.
 androidxTestRunner = "1.7.0"
@@ -56,6 +58,7 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 qits-network-access-tunnel = { module = "eu.wohlben.qits:qits-network-access-tunnel", version.ref = "qitsTunnel" }
+qits-integrations-android = { module = "eu.wohlben.qits:qits-integrations-android", version.ref = "qitsIntegrationsAndroid" }
 zxing-android-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxingEmbedded" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }

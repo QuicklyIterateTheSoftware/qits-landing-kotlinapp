@@ -30,8 +30,8 @@ import eu.wohlben.qits.landing.enroll.Fixtures
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.tunnel.TunnelCore
 import eu.wohlben.qits.landing.ui.QitsTheme
-import eu.wohlben.qits.landing.update.StoredKnownVersion
-import eu.wohlben.qits.landing.update.UpdatedNotice
+import eu.wohlben.qits.integrations.android.update.StoredKnownVersion
+import eu.wohlben.qits.integrations.android.update.UpdatedNotice
 import kotlinx.coroutines.cancel
 import okhttp3.OkHttpClient
 import org.junit.After

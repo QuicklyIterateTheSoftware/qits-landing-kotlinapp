@@ -53,9 +53,6 @@
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             tools:remove="android:screenOrientation" />
-        <receiver
-            android:name=".update.InstallResultReceiver"
-            android:exported="false" />
         <service
             android:name=".voice.VoiceLiveService"
             android:exported="false"

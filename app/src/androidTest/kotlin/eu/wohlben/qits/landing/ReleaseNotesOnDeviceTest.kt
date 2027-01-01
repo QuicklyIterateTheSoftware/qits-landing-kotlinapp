@@ -13,6 +13,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import eu.wohlben.qits.integrations.android.update.ApkRelease
+import eu.wohlben.qits.integrations.android.update.DownloadProgress
+import eu.wohlben.qits.integrations.android.update.SegmentState
+import eu.wohlben.qits.integrations.android.update.UpdateState
+import eu.wohlben.qits.integrations.android.update.UpdatedInfo
 import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.EnrollState
@@ -20,13 +25,10 @@ import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.ui.HomeScreen
 import eu.wohlben.qits.landing.ui.QitsTheme
 import eu.wohlben.qits.landing.update.APK_NAME
-import eu.wohlben.qits.landing.update.ApkRelease
 import eu.wohlben.qits.landing.update.ReleaseNotesResult
 import eu.wohlben.qits.landing.update.ReleaseVersionSummary
 import eu.wohlben.qits.landing.update.ReleaseVersionsResult
 import eu.wohlben.qits.landing.update.SingleVersionNotesResult
-import eu.wohlben.qits.landing.update.UpdateState
-import eu.wohlben.qits.landing.update.UpdatedInfo
 import eu.wohlben.qits.landing.update.VersionReleaseNotes
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -386,6 +388,39 @@ class ReleaseNotesOnDeviceTest {
         compose.waitUntilDoesNotExist(hasTestTag("release_notes_dialog"), WAIT)
         compose.onNodeWithTag("updated_release_notes").performScrollTo().performClick()
         compose.waitUntilAtLeastOneExists(hasText("Recovered after retry", substring = true), WAIT)
+    }
+
+    @Test
+    fun updateOfferRendersSegmentedDownloadProgressSpeedAndRetryingStatus() {
+        val mib = 1024L * 1024L
+        val progress = DownloadProgress(
+            bytesDownloaded = 25 * mib,
+            totalBytes = 100 * mib,
+            bytesPerSecond = (4.5 * mib).toLong(),
+            segmentStates = listOf(
+                SegmentState.VERIFIED,
+                SegmentState.VERIFIED,
+                SegmentState.RETRYING,
+                SegmentState.PENDING,
+            ),
+            activeSegmentIndex = 2,
+            retryingSegmentIndex = 2,
+            retryAttempt = 2,
+            maxRetries = 5,
+        )
+        showHome(
+            update = UpdateState.Downloading(release("2027.101.194241"), progress),
+            onLoadReleaseNotes = { _, _ -> ReleaseNotesResult.Empty },
+        )
+
+        compose.onNodeWithText("Downloading the update… 25%").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("update_download_progress").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("update_download_transfer").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("25.0 / 100.0 MB · 4.5 MB/s").assertIsDisplayed()
+        compose.onNodeWithTag("update_download_segments").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Segments verified: 2 / 4").assertIsDisplayed()
+        compose.onNodeWithTag("update_download_retrying").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Retrying segment 3 (attempt 2/5)…").assertIsDisplayed()
     }
 
     private companion object {

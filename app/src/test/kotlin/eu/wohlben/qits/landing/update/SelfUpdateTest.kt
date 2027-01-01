@@ -1,10 +1,18 @@
 package eu.wohlben.qits.landing.update
 
+import eu.wohlben.qits.integrations.android.update.ApkInstaller
+import eu.wohlben.qits.integrations.android.update.DownloadProgress
+import eu.wohlben.qits.integrations.android.update.SegmentedApkDownloader
+import eu.wohlben.qits.integrations.android.update.SelfUpdate
+import eu.wohlben.qits.integrations.android.update.UpdateAuthenticationException
+import eu.wohlben.qits.integrations.android.update.UpdateChecker
+import eu.wohlben.qits.integrations.android.update.UpdateState
 import eu.wohlben.qits.landing.auth.NotSignedInException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.Interceptor
@@ -19,6 +27,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The whole flow against a fake store: check, offer, permission, download, verify, install. The store
@@ -27,7 +36,7 @@ import java.security.MessageDigest
 class SelfUpdateTest {
     private val server = MockWebServer()
     private val apk = "not really an apk".toByteArray()
-    private val apkSha256 = MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }
+    private val apkSha256 = sha256(apk)
 
     @TempDir
     lateinit var dir: File
@@ -63,6 +72,9 @@ class SelfUpdateTest {
         server.close()
     }
 
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
     private fun serveLatest(versionCode: Int, sha256: String = apkSha256) {
         val url = server.url("/artifacts/apk/$APK_NAME/latest")
         server.enqueue(
@@ -72,23 +84,69 @@ class SelfUpdateTest {
         )
     }
 
+    private fun serveSegmentedLatest(versionCode: Int, version: String, bytes: ByteArray, chunkSize: Int) {
+        val url = server.url("/artifacts/apk/$APK_NAME/latest")
+        val segmentsJson = buildList {
+            var offset = 0
+            var index = 0
+            while (offset < bytes.size) {
+                val end = minOf(offset + chunkSize, bytes.size)
+                val slice = bytes.copyOfRange(offset, end)
+                add("""{"index":$index,"offset":$offset,"length":${slice.size},"sha256":"${sha256(slice)}"}""")
+                offset = end
+                index++
+            }
+        }.joinToString(",")
+        server.enqueue(
+            MockResponse.Builder().code(200).body(
+                """{"name":"$APK_NAME","version":"$version","versionCode":$versionCode,"sha256":"${sha256(bytes)}","sizeBytes":${bytes.size},"url":"$url","segmentSize":$chunkSize,"segments":[$segmentsJson]}""",
+            ).build(),
+        )
+    }
+
     /** The APK with the store's ETag, its sha256; [etag] null: an answer without one, so only the digest can tell. */
     private fun serveApk(etag: String? = apkSha256) = server.enqueue(
         MockResponse.Builder().code(200).apply { etag?.let { addHeader("ETag", "\"$it\"") } }.body(Buffer().write(apk)).build(),
+    )
+
+    private fun serveSegment(offset: Int, bytes: ByteArray, totalBytes: Int, etag: String) = server.enqueue(
+        MockResponse.Builder()
+            .code(206)
+            .addHeader("ETag", "\"$etag\"")
+            .addHeader("Content-Range", "bytes $offset-${offset + bytes.size - 1}/$totalBytes")
+            .body(Buffer().write(bytes))
+            .build(),
     )
 
     private fun serveRefusal() = server.enqueue(MockResponse.Builder().code(401).body("401 Unauthorized").build())
 
     private fun selfUpdate(installedVersionCode: Int = 508006, beforeInstall: () -> Unit = {}): SelfUpdate {
         val client = OkHttpClient.Builder().addInterceptor(bearer).build()
+        val isAuthFailure: (Throwable) -> Boolean = {
+            it is NotSignedInException || it is UpdateAuthenticationException
+        }
+        val checker = UpdateChecker(
+            client = client,
+            latestJson = server.url("/artifacts/apk/$APK_NAME/latest.json"),
+            appName = APK_NAME,
+            installedVersionCode = installedVersionCode,
+            isAuthFailure = isAuthFailure,
+        )
+        val downloader = SegmentedApkDownloader(
+            client = client,
+            refreshManifest = checker::fetchLatest,
+            delayMs = {},
+            isAuthFailure = isAuthFailure,
+        )
         return SelfUpdate(
-            checker = UpdateChecker(client, server.url("/artifacts/apk/$APK_NAME/latest.json"), installedVersionCode),
-            downloader = ApkDownloader(client),
+            checker = checker,
+            downloader = downloader,
             installer = installer,
             downloads = File(dir, "updates"),
             scope = scope,
             beforeInstall = beforeInstall,
             signedIn = { signedIn },
+            isAuthFailure = isAuthFailure,
         )
     }
 
@@ -120,6 +178,73 @@ class SelfUpdateTest {
         val asked = listOf(server.takeRequest(), server.takeRequest())
         assertEquals(listOf("/artifacts/apk/$APK_NAME/latest.json", "/artifacts/apk/$APK_NAME/latest"), asked.map { it.url.encodedPath })
         assertEquals(listOf("Bearer access-1", "Bearer access-1"), asked.map { it.headers["Authorization"] }, "both need the sign-in")
+    }
+
+    @Test
+    fun `segmented update downloads with retry, reports progress, and installs verified APK`() {
+        val segmentedApk = ByteArray(180_000) { (it % 241).toByte() }
+        val chunkSize = 90_000
+        val seg0 = segmentedApk.copyOfRange(0, chunkSize)
+        val seg1 = segmentedApk.copyOfRange(chunkSize, segmentedApk.size)
+        val seg1Corrupt = seg1.copyOf().also { it[10] = (it[10].toInt() xor 0xFF).toByte() }
+        val wholeSha = sha256(segmentedApk)
+
+        serveSegmentedLatest(508008, "2027.101.194241", segmentedApk, chunkSize)
+        serveSegment(0, seg0, segmentedApk.size, wholeSha)
+        serveSegment(chunkSize, seg1Corrupt, segmentedApk.size, wholeSha)
+        serveSegment(chunkSize, seg1, segmentedApk.size, wholeSha)
+
+        val update = selfUpdate()
+        val observedProgress = CopyOnWriteArrayList<DownloadProgress>()
+        val collector = scope.launch {
+            update.state.collect { state ->
+                if (state is UpdateState.Downloading) observedProgress += state.progress
+            }
+        }
+        try {
+            update.check()
+            update.settle()
+            val available = assertInstanceOf(UpdateState.Available::class.java, update.state.value)
+            assertTrue(available.release.hasValidSegments)
+            assertEquals(2, available.release.segments.size)
+
+            update.accept()
+            update.settle()
+
+            assertInstanceOf(UpdateState.Installing::class.java, update.state.value)
+            assertEquals(listOf(segmentedApk.toList()), installer.installed.map { it.toList() })
+            assertTrue(observedProgress.any { it.totalSegments == 2 }, "should emit segmented progress")
+        } finally {
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun `segmented update restarts through checker fetchLatest when a new version lands mid-download`() {
+        val v1Apk = ByteArray(100_000) { (it % 127).toByte() }
+        val v2Apk = ByteArray(100_000) { ((it * 3) % 131).toByte() }
+        val chunkSize = 50_000
+        val v1Sha = sha256(v1Apk)
+        val v2Sha = sha256(v2Apk)
+
+        // Initial check sees v1.
+        serveSegmentedLatest(508008, "2027.101.100000", v1Apk, chunkSize)
+        // v1 seg 0 succeeds, v1 seg 1 gets HTTP 200 (version moved to v2).
+        serveSegment(0, v1Apk.copyOfRange(0, chunkSize), v1Apk.size, v1Sha)
+        server.enqueue(MockResponse.Builder().code(200).addHeader("ETag", "\"$v2Sha\"").body(Buffer().write(v2Apk)).build())
+        // Refreshed latest.json returns v2, then v2 segments succeed.
+        serveSegmentedLatest(508009, "2027.101.200000", v2Apk, chunkSize)
+        serveSegment(0, v2Apk.copyOfRange(0, chunkSize), v2Apk.size, v2Sha)
+        serveSegment(chunkSize, v2Apk.copyOfRange(chunkSize, v2Apk.size), v2Apk.size, v2Sha)
+
+        val update = selfUpdate()
+        update.check()
+        update.settle()
+        update.accept()
+        update.settle()
+
+        assertInstanceOf(UpdateState.Installing::class.java, update.state.value)
+        assertEquals(listOf(v2Apk.toList()), installer.installed.map { it.toList() })
     }
 
     @Test

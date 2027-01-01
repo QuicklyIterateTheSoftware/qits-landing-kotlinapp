@@ -15,7 +15,7 @@ import eu.wohlben.qits.landing.enroll.LinkInput
 import eu.wohlben.qits.landing.enroll.RedeemClient
 import eu.wohlben.qits.landing.enroll.RedeemResult
 import eu.wohlben.qits.landing.enroll.referencing
-import eu.wohlben.qits.landing.update.ApkStore
+import eu.wohlben.qits.integrations.android.update.ApkStore
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
