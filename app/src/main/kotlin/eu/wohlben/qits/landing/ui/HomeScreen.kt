@@ -2,6 +2,8 @@ package eu.wohlben.qits.landing.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -31,7 +34,9 @@ import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.EnrollState
 import eu.wohlben.qits.landing.tunnel.TunnelController
+import eu.wohlben.qits.landing.update.ReleaseNotesResult
 import eu.wohlben.qits.landing.update.UpdateState
+import eu.wohlben.qits.landing.update.UpdatedInfo
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
@@ -40,8 +45,8 @@ import java.time.temporal.ChronoUnit
  * while the phone is not enrolled, the enrollment form ([EnrollCard]); once it is, sign-in
  * ([SignInCard]) until a person is signed in, then Sign out: it is the Phone tab of [PanesScreen] then.
  * [foregrounds] changes every time the app comes to the front; what the pane loads is keyed on
- * it, so the pane refreshes on every onStart. [updatedTo] is the version an update just brought, until
- * the person dismisses it.
+ * it, so the pane refreshes on every onStart. [updated] is the version an update just brought (and
+ * the previous version, when known), until the person dismisses it.
  */
 @Composable
 fun HomeScreen(
@@ -62,13 +67,24 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
     onRegister: () -> Unit = {},
     onEnrollAgain: () -> Unit = {},
-    updatedTo: String? = null,
+    updated: UpdatedInfo? = null,
     onDismissUpdated: () -> Unit = {},
+    onLoadReleaseNotes: suspend (previousVersion: String?, newVersion: String) -> ReleaseNotesResult = { _, _ ->
+        ReleaseNotesResult.Empty
+    },
 ) {
     // Keyed on foregrounds: when the app last came to the front.
     var refreshedAt by remember { mutableStateOf<LocalTime?>(null) }
+    var releaseNotesRequest by remember { mutableStateOf<ReleaseNotesRequest?>(null) }
     LaunchedEffect(foregrounds) {
         refreshedAt = LocalTime.now().truncatedTo(ChronoUnit.SECONDS)
+    }
+    releaseNotesRequest?.let { request ->
+        ReleaseNotesDialog(
+            request = request,
+            load = onLoadReleaseNotes,
+            onDismiss = { releaseNotesRequest = null },
+        )
     }
     Scaffold(modifier = modifier.fillMaxSize()) { padding ->
         Column(
@@ -124,8 +140,30 @@ fun HomeScreen(
                     EnrollCard(enroll, defaultDeviceName, onEnroll)
                 EnrollState.Loading -> Unit
             }
-            updatedTo?.let { UpdatedCard(it, onDismissUpdated) }
-            UpdateOffer(update, onAcceptUpdate, onDismissUpdate, onAllowInstalls)
+            updated?.let { notice ->
+                UpdatedCard(
+                    updated = notice,
+                    onDismiss = onDismissUpdated,
+                    onReleaseNotes = {
+                        releaseNotesRequest = ReleaseNotesRequest(
+                            previousVersion = notice.previousVersion,
+                            newVersion = notice.version,
+                        )
+                    },
+                )
+            }
+            UpdateOffer(
+                update = update,
+                onAccept = onAcceptUpdate,
+                onDismiss = onDismissUpdate,
+                onAllowInstalls = onAllowInstalls,
+                onReleaseNotes = { newVersion ->
+                    releaseNotesRequest = ReleaseNotesRequest(
+                        previousVersion = info.versionName,
+                        newVersion = newVersion,
+                    )
+                },
+            )
             refreshedAt?.let {
                 Text(
                     text = stringResource(R.string.home_refreshed, it.toString()),
@@ -199,22 +237,41 @@ private fun SignInCard(
 
 /** After an update: which version runs now, since the app closed without a word. */
 @Composable
-private fun UpdatedCard(version: String, onDismiss: () -> Unit) {
+private fun UpdatedCard(
+    updated: UpdatedInfo,
+    onDismiss: () -> Unit,
+    onReleaseNotes: () -> Unit,
+) {
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = stringResource(R.string.updated_to, version), style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.updated_dismiss)) }
+            Text(text = stringResource(R.string.updated_to, updated.version), style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("updated_dismiss"),
+                ) {
+                    Text(stringResource(R.string.updated_dismiss))
+                }
+                TextButton(
+                    onClick = onReleaseNotes,
+                    modifier = Modifier.testTag("updated_release_notes"),
+                ) {
+                    Text(stringResource(R.string.release_notes))
+                }
+            }
         }
     }
 }
 
 /** The self-update's offer and progress; nothing while there is nothing to say. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UpdateOffer(
     update: UpdateState,
     onAccept: () -> Unit,
     onDismiss: () -> Unit,
     onAllowInstalls: () -> Unit,
+    onReleaseNotes: (newVersion: String) -> Unit,
 ) {
     val text = when (update) {
         is UpdateState.Available -> stringResource(R.string.update_available, update.release.version)
@@ -228,10 +285,15 @@ private fun UpdateOffer(
         UpdateState.NeedsSignIn -> stringResource(R.string.update_needs_sign_in)
         UpdateState.Idle, UpdateState.Checking, is UpdateState.UpToDate -> return
     }
+    val offerVersion = when (update) {
+        is UpdateState.Available -> update.release.version
+        is UpdateState.NeedsPermission -> update.release.version
+        else -> null
+    }
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(text = text, style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (update) {
                     is UpdateState.Available -> Button(onClick = onAccept) { Text(stringResource(R.string.update_accept)) }
                     is UpdateState.NeedsPermission -> Button(onClick = onAllowInstalls) { Text(stringResource(R.string.update_allow)) }
@@ -239,6 +301,14 @@ private fun UpdateOffer(
                 }
                 if (update is UpdateState.Available || update is UpdateState.NeedsPermission || update is UpdateState.Failed) {
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.update_dismiss)) }
+                }
+                if (offerVersion != null) {
+                    TextButton(
+                        onClick = { onReleaseNotes(offerVersion) },
+                        modifier = Modifier.testTag("update_offer_release_notes"),
+                    ) {
+                        Text(stringResource(R.string.release_notes))
+                    }
                 }
             }
         }

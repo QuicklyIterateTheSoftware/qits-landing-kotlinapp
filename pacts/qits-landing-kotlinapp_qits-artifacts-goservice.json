@@ -1,0 +1,243 @@
+{
+  "consumer": {
+    "name": "qits-landing-kotlinapp"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "listDocsVersions"
+          },
+          "qits-trigger": {
+            "app": "qits-landing-kotlinapp",
+            "interaction": "release-notes",
+            "kind": "ui",
+            "route": "home"
+          }
+        },
+        "testname": "eu.wohlben.qits.landing.update.ReleaseNotesPactTest.treats 404 changelog listing as empty(MockServer)",
+        "text": [
+
+        ]
+      },
+      "description": "a repository with no published changelogs: listDocsVersions",
+      "key": "931ed230",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with no changelog",
+          "params": {
+            "repository": "contract-repository",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "STRING",
+            "expression": "/artifacts/docs/docs/@changelog/${repository}",
+            "type": "ProviderState"
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/docs/docs/@changelog/contract-repository"
+      },
+      "response": {
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "getDocsFile"
+          },
+          "qits-trigger": {
+            "app": "qits-landing-kotlinapp",
+            "interaction": "release-notes",
+            "kind": "ui",
+            "route": "home"
+          }
+        },
+        "testname": "eu.wohlben.qits.landing.update.ReleaseNotesPactTest.reads a version's CHANGELOG markdown(MockServer)",
+        "text": [
+
+        ]
+      },
+      "description": "one version's release notes: getDocsFile",
+      "key": "c98e34ce",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with published changelogs",
+          "params": {
+            "repository": "contract-repository",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "STRING",
+            "expression": "/artifacts/docs/docs/@changelog/${repository}/-/${version}/CHANGELOG.md",
+            "type": "ProviderState"
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/docs/docs/@changelog/contract-repository/-/2100.1.0/CHANGELOG.md"
+      },
+      "response": {
+        "body": {
+          "content": "# Changelog\n\n## 2100.1.0\n\n- A contract entry.\n",
+          "contentType": "text/markdown; charset=utf-8",
+          "contentTypeHint": "DEFAULT",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "text/markdown; charset=utf-8"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "text/markdown.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "listDocsVersions"
+          },
+          "qits-trigger": {
+            "app": "qits-landing-kotlinapp",
+            "interaction": "release-notes",
+            "kind": "ui",
+            "route": "home"
+          }
+        },
+        "testname": "eu.wohlben.qits.landing.update.ReleaseNotesPactTest.lists published changelog versions(MockServer)",
+        "text": [
+
+        ]
+      },
+      "description": "the published changelog versions: listDocsVersions",
+      "key": "b616a13d",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with published changelogs",
+          "params": {
+            "repository": "contract-repository",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "STRING",
+            "expression": "/artifacts/docs/docs/@changelog/${repository}",
+            "type": "ProviderState"
+          }
+        },
+        "method": "GET",
+        "path": "/artifacts/docs/docs/@changelog/contract-repository"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "versions": [
+              {
+                "publishedAt": "2026-01-01T00:00:00Z",
+                "version": "2100.1.0"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.versions": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.versions[*].publishedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.versions[*].version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pact-jvm": {
+      "version": "4.6.21"
+    },
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-artifacts-goservice"
+  }
+}

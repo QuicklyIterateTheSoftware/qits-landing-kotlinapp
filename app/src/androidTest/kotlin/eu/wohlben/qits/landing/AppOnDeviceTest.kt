@@ -11,9 +11,12 @@ import android.security.keystore.KeyProperties
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -86,6 +89,11 @@ class AppOnDeviceTest {
         override val info get() = AppInfo("2.0", 2, FakeEstate.DOMAIN)
     }
 
+    /** [EstateApp] as a CalVer release after a multi-version jump. */
+    class CalVerUpdatedApp : EstateApp() {
+        override val info get() = AppInfo("2027.101.1532", 2, FakeEstate.DOMAIN)
+    }
+
     /** The app with the real tunnel core, and its real files. */
     class RealCoreApp : QitsApp() {
         override val info get() = AppInfo("dev", 1, FakeEstate.DOMAIN)
@@ -128,17 +136,19 @@ class AppOnDeviceTest {
     }
 
     /**
-     * The app's real "update" preferences, holding [versionCode] as the one the person last knew, or
-     * none. What they held before is put back when the test closes.
+     * The app's real "update" preferences, holding [versionCode] and [versionName] as what the
+     * person last knew, or none. What they held before is put back when the test closes.
      */
-    private fun knownVersion(versionCode: Int?): SharedPreferences {
+    private fun knownVersion(versionCode: Int?, versionName: String? = null): SharedPreferences {
         val preferences = context.getSharedPreferences("update", Context.MODE_PRIVATE)
-        fun store(value: Int?) = preferences.edit(commit = true) {
-            if (value == null) remove(KNOWN_VERSION) else putInt(KNOWN_VERSION, value)
+        fun store(code: Int?, name: String?) = preferences.edit(commit = true) {
+            if (code == null) remove(KNOWN_VERSION) else putInt(KNOWN_VERSION, code)
+            if (name == null) remove(KNOWN_VERSION_NAME) else putString(KNOWN_VERSION_NAME, name)
         }
-        val before = if (preferences.contains(KNOWN_VERSION)) preferences.getInt(KNOWN_VERSION, 0) else null
-        closing += { store(before) }
-        store(versionCode)
+        val beforeCode = if (preferences.contains(KNOWN_VERSION)) preferences.getInt(KNOWN_VERSION, 0) else null
+        val beforeName = preferences.getString(KNOWN_VERSION_NAME, null)
+        closing += { store(beforeCode, beforeName) }
+        store(versionCode, versionName)
         return preferences
     }
 
@@ -284,7 +294,7 @@ class AppOnDeviceTest {
     /** qits-5070: after an update the Phone tab says which version runs, until the person says OK. */
     @Test
     fun afterAnUpdateTheNewVersionIsSaidUntilDismissed() {
-        val preferences = knownVersion(1)
+        val preferences = knownVersion(1, "1.0")
         prepareEstate()
         start<UpdatedApp>()
 
@@ -296,6 +306,37 @@ class AppOnDeviceTest {
 
         compose.waitUntilDoesNotExist(hasText(notice), WAIT)
         assertEquals(2, preferences.getInt(KNOWN_VERSION, 0))
+        assertEquals("2.0", preferences.getString(KNOWN_VERSION_NAME, null))
+    }
+
+    /** qits-6110: tapping Release notes on UpdatedCard loads multi-version delta notes without dismissing. */
+    @Test
+    fun afterAnUpdateReleaseNotesShowMultiVersionDeltaWithoutDismissing() {
+        knownVersion(1, "2026.1231.212113")
+        prepareEstate()
+        start<CalVerUpdatedApp>()
+
+        openPhoneTab()
+        val notice = context.getString(R.string.updated_to, "2027.101.1532")
+        awaitText(notice)
+        val okButton = compose.onNodeWithTag("updated_dismiss").performScrollTo().assertIsDisplayed()
+        val notesButton = compose.onNodeWithTag("updated_release_notes").performScrollTo().assertIsDisplayed()
+        assertTrue(
+            "Release notes should sit to the right of OK",
+            notesButton.getUnclippedBoundsInRoot().left >= okButton.getUnclippedBoundsInRoot().right,
+        )
+
+        notesButton.performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_dialog"), WAIT)
+        awaitText("2026.1231.212113 → 2027.101.1532")
+        awaitText("Added multi-version release notes")
+        awaitText("Improved tunnel retry handling")
+        compose.onNodeWithText("Previous baseline fix", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("associated tickets:", substring = true).assertDoesNotExist()
+
+        compose.onNodeWithTag("release_notes_close").performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("release_notes_dialog"), WAIT)
+        compose.onNodeWithText(notice).assertIsDisplayed()
     }
 
     /** qits-5070: a start in the background, which only delivers the install's result, keeps the notice. */
@@ -325,6 +366,7 @@ class AppOnDeviceTest {
         awaitText(context.getString(R.string.home_version, AppInfo.current.versionName, AppInfo.current.versionCode))
         compose.onNodeWithText("Updated to", substring = true).assertDoesNotExist()
         assertEquals(2, preferences.getInt(KNOWN_VERSION, 0))
+        assertEquals("2.0", preferences.getString(KNOWN_VERSION_NAME, null))
     }
 
     private fun listens(port: Int): Boolean = try {
@@ -409,6 +451,7 @@ class AppOnDeviceTest {
         const val HANDSHAKE_INITIATION = 1
         const val TITLE = "An empty range answers 500"
         const val KNOWN_VERSION = "known-version-code"
+        const val KNOWN_VERSION_NAME = "known-version-name"
         val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
         /** For [EstateApp], which Android's own constructor call builds. */

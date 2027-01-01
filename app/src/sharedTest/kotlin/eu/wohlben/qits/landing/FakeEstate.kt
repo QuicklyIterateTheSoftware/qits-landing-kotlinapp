@@ -71,6 +71,16 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
     @Volatile
     var beforeAnswer: (Call) -> Unit = {}
 
+    /** Published `@changelog/qits-landing-kotlinapp` markdown by version. */
+    val changelogs = ConcurrentHashMap(
+        mapOf(
+            "2026.1231.212113" to "## Fixes\n\n- Previous baseline fix\n\nassociated tickets: `qits-6000`\n",
+            "2027.101.905" to "## Fixes\n\n- Improved tunnel retry handling\n\nassociated tickets: `qits-6105`\n",
+            "2027.101.1532" to "## Features\n\n- Added multi-version release notes\n\nassociated tickets: `qits-6110`\n",
+            "2.0" to "## Features\n\n- Updated to 2.0\n\nassociated tickets: `qits-6110`\n",
+        ),
+    )
+
     private val comments = CopyOnWriteArrayList(
         listOf(
             comment("c-1", "dev", null, "It answers 500 when the range holds no invoice."),
@@ -150,8 +160,10 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         calls += call
         beforeAnswer(call)
         val (code, answered) = overrides["${call.method} ${call.path}"] ?: answer(call)
-        val body = if (technicalIds) answered else answered.replace(TECHNICAL_ID, "")
-        return MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build()
+        val isMarkdown = call.path.endsWith(".md")
+        val contentType = if (isMarkdown) "text/markdown; charset=utf-8" else "application/json"
+        val body = if (isMarkdown || technicalIds) answered else answered.replace(TECHNICAL_ID, "")
+        return MockResponse.Builder().code(code).addHeader("Content-Type", contentType).body(body).build()
     }
 
     private fun answer(call: Call): Pair<Int, String> {
@@ -165,6 +177,20 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         if (call.bearer != "Bearer access-1") return 401 to """{"message":"Not Authorized"}"""
         // A door of a request is told the project the names are of.
         if (call.path.startsWith(DOORS) && call.query != "project=demo") return 404 to """{"message":"no project: ${call.query}"}"""
+        if (call.host == "registry.qits.$DOMAIN" && call.method == "GET") {
+            if (call.path == CHANGELOG_VERSIONS) {
+                if (changelogs.isEmpty()) return 404 to "no such docs site: @changelog/qits-landing-kotlinapp"
+                val entries = changelogs.keys.sorted().joinToString(",") { version ->
+                    """{"name":"@changelog/qits-landing-kotlinapp","version":"$version","fileCount":1,"totalBytes":${changelogs[version]?.length ?: 0},"publishedAt":"2027-01-01T00:16:01Z"}"""
+                }
+                return 200 to """{"name":"@changelog/qits-landing-kotlinapp","versions":[$entries]}"""
+            }
+            if (call.path.startsWith("$CHANGELOG_VERSIONS/-/") && call.path.endsWith("/CHANGELOG.md")) {
+                val version = call.path.removePrefix("$CHANGELOG_VERSIONS/-/").removeSuffix("/CHANGELOG.md")
+                val md = changelogs[version]
+                return if (md != null) 200 to md else 404 to "no such changelog version: $version"
+            }
+        }
         return when ("${call.host.substringBefore('.')} ${call.method} ${call.path}") {
             // The self-update's check (qits-5197): nothing newer than the app under test.
             "registry GET $APK_LATEST" -> 200 to """{"name":"qits-landing-kotlinapp","version":"1.0","versionCode":1,
@@ -222,6 +248,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
     companion object {
         const val DOMAIN = "example.test"
         const val APK_LATEST = "/artifacts/apk/qits-landing-kotlinapp/latest.json"
+        const val CHANGELOG_VERSIONS = "/artifacts/docs/docs/@changelog/qits-landing-kotlinapp"
         const val FOLD = "1111111111111111111111111111111111111111"
         const val MOVED_FOLD = "2222222222222222222222222222222222222222"
         const val PROJECTS = "/projects/api/projects"

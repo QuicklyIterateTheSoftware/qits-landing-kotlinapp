@@ -27,3 +27,5 @@ contracts:
     nodes-control-goservice: { packages: [maven] }
     # The Agents pane: active agents across all projects (qits-6084).
     qits-workspaces-goservice: { packages: [maven] }
+    # Multi-version delta release notes from @changelog/qits-landing-kotlinapp (qits-6110).
+    qits-artifacts-goservice: { packages: [maven] }

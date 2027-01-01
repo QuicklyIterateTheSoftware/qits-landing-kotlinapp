@@ -39,6 +39,7 @@ import eu.wohlben.qits.landing.tunnel.whenNetworkIsBack
 import eu.wohlben.qits.landing.tunnel.wifiNetworks
 import eu.wohlben.qits.landing.update.ApkDownloader
 import eu.wohlben.qits.landing.update.ApkStore
+import eu.wohlben.qits.landing.update.ReleaseNotesClient
 import eu.wohlben.qits.landing.update.SelfUpdate
 import eu.wohlben.qits.landing.update.StoredKnownVersion
 import eu.wohlben.qits.landing.update.SystemApkInstaller
@@ -183,6 +184,10 @@ open class QitsApp : Application() {
      * read through the tunnel with the session's bearer ([authenticated]); nothing without a sign-in.
      */
     lateinit var selfUpdate: SelfUpdate
+        private set
+
+    /** Multi-version delta release notes from qits-artifacts (`@changelog/qits-landing-kotlinapp`). */
+    lateinit var releaseNotes: ReleaseNotesClient
         private set
 
     /** "Updated to version X.", from the first start after an update until the person dismisses it. */
@@ -351,6 +356,7 @@ open class QitsApp : Application() {
             signedIn = { session.isSignedIn },
             log = log,
         )
+        releaseNotes = ReleaseNotesClient(authenticated, ReleaseNotesClient.baseUrl(info.domain))
         updatedNotice = UpdatedNotice(
             known = StoredKnownVersion(getSharedPreferences("update", MODE_PRIVATE)),
             versionCode = info.versionCode,
