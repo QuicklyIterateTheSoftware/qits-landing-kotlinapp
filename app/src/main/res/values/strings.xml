@@ -4,6 +4,7 @@
     <string name="home_version">Version %1$s (%2$d)</string>
     <string name="home_domain">%1$s</string>
     <string name="home_refreshed">Refreshed %1$s</string>
+    <string name="home_past_releases">Past releases</string>
     <string name="tunnel_stopped">Tunnel down</string>
     <string name="tunnel_not_enrolled">Tunnel down: this phone is not connected yet</string>
     <string name="tunnel_starting">Tunnel starting…</string>
@@ -50,6 +51,10 @@
     <string name="update_available">Version %1$s is available.</string>
     <string name="update_needs_permission">Allow qits to install apps to update it.</string>
     <string name="update_downloading">Downloading the update… %1$d%%</string>
+    <string name="update_downloading_indeterminate">Downloading the update…</string>
+    <string name="update_downloading_segments">Segments verified: %1$d / %2$d</string>
+    <string name="update_downloading_retrying">Retrying segment %1$d (attempt %2$d/%3$d)…</string>
+    <string name="update_downloading_retrying_simple">Retrying segment %1$d…</string>
     <string name="update_installing">Installing version %1$s. The app closes; if it does not come back by itself, open it again.</string>
     <string name="update_needs_sign_in">Sign in to get updates.</string>
     <string name="update_failed">The update failed: %1$s</string>
@@ -71,6 +76,7 @@
     <string name="release_notes_older_empty">No published releases are available.</string>
     <string name="release_notes_version_empty">No release notes for this version.</string>
     <string name="release_notes_version_loading">Loading release notes…</string>
+    <string name="release_notes_release_request">Release request %1$s</string>
     <string name="tab_work">Work</string>
     <string name="tab_releases">Release requests</string>
     <string name="tab_agents">Agents</string>

@@ -5,11 +5,21 @@ import android.content.Intent
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ProcessLifecycleOwner
+import eu.wohlben.qits.integrations.android.update.ApkStore
+import eu.wohlben.qits.integrations.android.update.SegmentedApkDownloader
+import eu.wohlben.qits.integrations.android.update.SelfUpdate
+import eu.wohlben.qits.integrations.android.update.SelfUpdateHost
+import eu.wohlben.qits.integrations.android.update.StoredKnownVersion
+import eu.wohlben.qits.integrations.android.update.SystemApkInstaller
+import eu.wohlben.qits.integrations.android.update.UpdateAuthenticationException
+import eu.wohlben.qits.integrations.android.update.UpdateChecker
+import eu.wohlben.qits.integrations.android.update.UpdatedNotice
 import eu.wohlben.qits.landing.agents.AgentsClient
 import eu.wohlben.qits.landing.api.EstateApi
 import eu.wohlben.qits.landing.auth.AndroidClient
 import eu.wohlben.qits.landing.auth.AuthSession
 import eu.wohlben.qits.landing.auth.BearerInterceptor
+import eu.wohlben.qits.landing.auth.NotSignedInException
 import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SessionStore
 import eu.wohlben.qits.landing.auth.SignIn
@@ -37,14 +47,8 @@ import eu.wohlben.qits.landing.tunnel.TunnelHttp
 import eu.wohlben.qits.landing.tunnel.TunnelWays
 import eu.wohlben.qits.landing.tunnel.whenNetworkIsBack
 import eu.wohlben.qits.landing.tunnel.wifiNetworks
-import eu.wohlben.qits.landing.update.ApkDownloader
-import eu.wohlben.qits.landing.update.ApkStore
+import eu.wohlben.qits.landing.update.APK_NAME
 import eu.wohlben.qits.landing.update.ReleaseNotesClient
-import eu.wohlben.qits.landing.update.SelfUpdate
-import eu.wohlben.qits.landing.update.StoredKnownVersion
-import eu.wohlben.qits.landing.update.SystemApkInstaller
-import eu.wohlben.qits.landing.update.UpdateChecker
-import eu.wohlben.qits.landing.update.UpdatedNotice
 import eu.wohlben.qits.landing.voice.AndroidVoiceAudioEngine
 import eu.wohlben.qits.landing.voice.OkHttpVoiceAudioSocketFactory
 import eu.wohlben.qits.landing.voice.OkHttpVoiceTerminalControl
@@ -72,7 +76,7 @@ import kotlin.time.Duration.Companion.seconds
  * The app's object graph, built once per process. The emulator tests build it once more over a fake
  * estate or a silent edge: the `open` members are what they replace.
  */
-open class QitsApp : Application() {
+open class QitsApp : Application(), SelfUpdateHost {
     protected open val info: AppInfo get() = AppInfo.current
 
     /** The estate domain this app targets. */
@@ -183,7 +187,7 @@ open class QitsApp : Application() {
      * The self-update from the apk store on the inside (qits-artifacts, `registry.qits.<domain>`),
      * read through the tunnel with the session's bearer ([authenticated]); nothing without a sign-in.
      */
-    lateinit var selfUpdate: SelfUpdate
+    final override lateinit var selfUpdate: SelfUpdate
         private set
 
     /** Multi-version delta release notes from qits-artifacts (`@changelog/qits-landing-kotlinapp`). */
@@ -346,14 +350,29 @@ open class QitsApp : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(tunnel)
 
         installer = SystemApkInstaller(this)
+        val isAuthFailure: (Throwable) -> Boolean = {
+            it is NotSignedInException || it is UpdateAuthenticationException
+        }
+        val updateChecker = UpdateChecker(
+            client = authenticated,
+            latestJson = ApkStore.latestJsonUrl(info.domain, APK_NAME),
+            appName = APK_NAME,
+            installedVersionCode = info.versionCode,
+            isAuthFailure = isAuthFailure,
+        )
         selfUpdate = SelfUpdate(
-            checker = UpdateChecker(authenticated, ApkStore.latestJsonUrl(info.domain), info.versionCode),
-            downloader = ApkDownloader(authenticated),
+            checker = updateChecker,
+            downloader = SegmentedApkDownloader(
+                client = authenticated,
+                refreshManifest = updateChecker::fetchLatest,
+                isAuthFailure = isAuthFailure,
+            ),
             installer = installer,
             downloads = File(cacheDir, "updates"),
             scope = scope,
             beforeInstall = session::awaitIdle,
             signedIn = { session.isSignedIn },
+            isAuthFailure = isAuthFailure,
             log = log,
         )
         releaseNotes = ReleaseNotesClient(authenticated, ReleaseNotesClient.baseUrl(info.domain))

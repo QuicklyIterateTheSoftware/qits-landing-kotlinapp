@@ -13,7 +13,7 @@ import eu.wohlben.qits.landing.tunnel.HttpsWayTrial
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.tunnel.TunnelHttp
 import eu.wohlben.qits.landing.tunnel.TunnelWays
-import eu.wohlben.qits.landing.update.ApkStore
+import eu.wohlben.qits.integrations.android.update.ApkStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

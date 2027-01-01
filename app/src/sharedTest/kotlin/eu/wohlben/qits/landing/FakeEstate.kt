@@ -81,6 +81,15 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         ),
     )
 
+    /** Optional `release.request.qualified-id` metadata by version for `@changelog/qits-landing-kotlinapp`. */
+    val changelogReleaseRequests = ConcurrentHashMap(
+        mapOf(
+            "2026.1231.212113" to "qits-rr-40",
+            "2027.101.905" to "qits-rr-41",
+            "2027.101.1532" to "qits-rr-42",
+        ),
+    )
+
     private val comments = CopyOnWriteArrayList(
         listOf(
             comment("c-1", "dev", null, "It answers 500 when the range holds no invoice."),
@@ -181,7 +190,13 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
             if (call.path == CHANGELOG_VERSIONS) {
                 if (changelogs.isEmpty()) return 404 to "no such docs site: @changelog/qits-landing-kotlinapp"
                 val entries = changelogs.keys.sorted().joinToString(",") { version ->
-                    """{"name":"@changelog/qits-landing-kotlinapp","version":"$version","fileCount":1,"totalBytes":${changelogs[version]?.length ?: 0},"publishedAt":"2027-01-01T00:16:01Z"}"""
+                    val rrId = changelogReleaseRequests[version]
+                    val metadata = if (rrId != null) {
+                        ""","metadata":{"git.repository.name":"qits-landing-kotlinapp","release.request.qualified-id":"$rrId"}"""
+                    } else {
+                        ""
+                    }
+                    """{"name":"@changelog/qits-landing-kotlinapp","version":"$version","fileCount":1,"totalBytes":${changelogs[version]?.length ?: 0},"publishedAt":"2027-01-01T00:16:01Z"$metadata}"""
                 }
                 return 200 to """{"name":"@changelog/qits-landing-kotlinapp","versions":[$entries]}"""
             }

@@ -314,7 +314,7 @@ class ReleaseNotesClientTest {
     }
 
     @Test
-    fun `fetchSingleVersion strips machine footer and maps 404, 401, and errors`() = runTest {
+    fun `fetchSingleVersion strips machine footer, forwards optional releaseRequestQualifiedId, and maps errors`() = runTest {
         server.enqueue(
             MockResponse.Builder()
                 .code(200)
@@ -323,11 +323,19 @@ class ReleaseNotesClientTest {
         )
         val loaded = assertInstanceOf(
             SingleVersionNotesResult.Loaded::class.java,
-            client().fetchSingleVersion("2027.101.1532", "2027-01-01T00:15:32Z"),
+            client().fetchSingleVersion("2027.101.1532", "2027-01-01T00:15:32Z", "qits-rr-42"),
         )
         assertEquals("2027.101.1532", loaded.entry.version)
         assertEquals("2027-01-01T00:15:32Z", loaded.entry.publishedAt)
         assertEquals("## Features\n\n- Single entry", loaded.entry.markdown)
+        assertEquals("qits-rr-42", loaded.entry.releaseRequestQualifiedId)
+
+        server.enqueue(MockResponse.Builder().code(200).body("- Without rr").build())
+        val withoutRr = assertInstanceOf(
+            SingleVersionNotesResult.Loaded::class.java,
+            client().fetchSingleVersion("2027.101.1532", "2027-01-01T00:15:32Z"),
+        )
+        assertNull(withoutRr.entry.releaseRequestQualifiedId)
 
         server.enqueue(MockResponse.Builder().code(404).body("missing").build())
         assertEquals(SingleVersionNotesResult.Empty, client().fetchSingleVersion("2027.101.1532"))
@@ -340,6 +348,84 @@ class ReleaseNotesClientTest {
 
         val broken = OkHttpClient.Builder().addInterceptor(Interceptor { throw IOException("reset") }).build()
         assertInstanceOf(SingleVersionNotesResult.Failed::class.java, client(broken).fetchSingleVersion("2027.101.1532"))
+    }
+
+    @Test
+    fun `parses optional release request qualified id from metadata in delta and all-releases queries`() = runTest {
+        val listBody = """
+            {
+              "name": "@changelog/$APK_NAME",
+              "versions": [
+                {
+                  "name": "@changelog/$APK_NAME",
+                  "version": "2027.101.1532",
+                  "publishedAt": "2027-01-01T00:15:32Z",
+                  "metadata": {
+                    "git.repository.name": "$APK_NAME",
+                    "release.request.qualified-id": "  qlaka-rr-35  "
+                  }
+                },
+                {
+                  "name": "@changelog/$APK_NAME",
+                  "version": "2027.101.905",
+                  "publishedAt": "2027-01-01T00:09:05Z",
+                  "metadata": {
+                    "git.branch.name": "main",
+                    "release.request.qualified-id": "   "
+                  }
+                },
+                {
+                  "name": "@changelog/$APK_NAME",
+                  "version": "2026.1231.212113",
+                  "publishedAt": "2026-12-31T21:21:13Z",
+                  "metadata": null
+                },
+                {
+                  "name": "@changelog/$APK_NAME",
+                  "version": "2026.1102.235059",
+                  "publishedAt": "2026-11-02T23:50:59Z"
+                }
+              ]
+            }
+        """.trimIndent()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
+                "/artifacts/docs/docs/@changelog/$APK_NAME" -> MockResponse.Builder()
+                    .code(200)
+                    .addHeader("Content-Type", "application/json; charset=utf-8")
+                    .body(listBody)
+                    .build()
+                else -> MockResponse.Builder()
+                    .code(200)
+                    .addHeader("Content-Type", "text/markdown; charset=utf-8")
+                    .body("- Entry for ${request.url.encodedPath}")
+                    .build()
+            }
+        }
+
+        val all = assertInstanceOf(ReleaseVersionsResult.Loaded::class.java, client().listAllVersions())
+        assertEquals(
+            listOf(
+                "2027.101.1532" to "qlaka-rr-35",
+                "2027.101.905" to null,
+                "2026.1231.212113" to null,
+                "2026.1102.235059" to null,
+            ),
+            all.versions.map { it.version to it.releaseRequestQualifiedId },
+        )
+
+        val delta = assertInstanceOf(
+            ReleaseNotesResult.Loaded::class.java,
+            client().fetch("2026.1102.235059", "2027.101.1532"),
+        )
+        assertEquals(
+            listOf(
+                "2027.101.1532" to "qlaka-rr-35",
+                "2027.101.905" to null,
+                "2026.1231.212113" to null,
+            ),
+            delta.entries.map { it.version to it.releaseRequestQualifiedId },
+        )
     }
 
     @Test

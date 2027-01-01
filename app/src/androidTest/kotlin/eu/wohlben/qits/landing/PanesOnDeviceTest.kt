@@ -54,7 +54,7 @@ import eu.wohlben.qits.landing.ui.AgentsScreen
 import eu.wohlben.qits.landing.ui.HomeScreen
 import eu.wohlben.qits.landing.ui.PanesScreen
 import eu.wohlben.qits.landing.ui.QitsTheme
-import eu.wohlben.qits.landing.update.UpdateState
+import eu.wohlben.qits.integrations.android.update.UpdateState
 import eu.wohlben.qits.landing.voice.VoiceAgentRef
 import eu.wohlben.qits.landing.voice.VoiceLiveHandle
 import eu.wohlben.qits.landing.voice.VoiceLiveService
@@ -118,7 +118,7 @@ class PanesOnDeviceTest {
                     voice = voice,
                     terminal = terminal,
                     requireMicrophonePermission = false,
-                ) { Home(SessionState.SignedIn) }
+                ) { openInWeb -> Home(SessionState.SignedIn, onOpenInWeb = openInWeb) }
             }
         }
     }
@@ -132,6 +132,7 @@ class PanesOnDeviceTest {
         onRegister: () -> Unit = {},
         signIn: SignInState = SignInState.Idle,
         onEnrollAgain: () -> Unit = {},
+        onOpenInWeb: ((String) -> Unit)? = null,
     ) = HomeScreen(
         info = AppInfo("dev", 1, FakeEstate.DOMAIN),
         tunnel = TunnelController.State.NotEnrolled,
@@ -149,6 +150,7 @@ class PanesOnDeviceTest {
         onAcceptUpdate = {},
         onDismissUpdate = {},
         onAllowInstalls = {},
+        onOpenInWeb = onOpenInWeb,
     )
 
     @Test

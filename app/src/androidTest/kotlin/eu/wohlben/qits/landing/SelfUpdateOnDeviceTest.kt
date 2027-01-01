@@ -2,7 +2,7 @@ package eu.wohlben.qits.landing
 
 import android.content.Intent
 import androidx.test.platform.app.InstrumentationRegistry
-import eu.wohlben.qits.landing.update.SystemApkInstaller
+import eu.wohlben.qits.integrations.android.update.SystemApkInstaller
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue

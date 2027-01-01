@@ -62,12 +62,14 @@ data class VersionReleaseNotes(
     val version: String,
     val publishedAt: String?,
     val markdown: String,
+    val releaseRequestQualifiedId: String? = null,
 )
 
 /** Summary of one published release version listed by qits-artifacts. */
 data class ReleaseVersionSummary(
     val version: String,
     val publishedAt: String?,
+    val releaseRequestQualifiedId: String? = null,
 )
 
 /** Outcome of loading multi-version delta release notes from qits-artifacts. */
@@ -141,7 +143,13 @@ internal data class DocsVersionList(
 internal data class DocsVersionSummary(
     val version: String,
     val publishedAt: String? = null,
-)
+    val metadata: Map<String, String?>? = null,
+) {
+    val releaseRequestQualifiedId: String?
+        get() = metadata?.get(ReleaseNotesClient.RELEASE_REQUEST_QUALIFIED_ID_KEY)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+}
 
 /**
  * Selects published versions in `(previousVersion, newVersion]` ordered newest-first by numeric
@@ -229,16 +237,18 @@ class ReleaseNotesClient(
         )
         if (selected.isEmpty()) return ReleaseNotesResult.Empty
 
-        val publishedAtByVersion = listed.associate { it.version to it.publishedAt }
+        val summaryByVersion = listed.associateBy { it.version }
         val entries = ArrayList<VersionReleaseNotes>(selected.size)
         for (version in selected) {
             currentCoroutineContext().ensureActive()
+            val summary = summaryByVersion[version]
             when (val file = fetchVersion(version)) {
                 is FileOutcome.Ok -> entries.add(
                     VersionReleaseNotes(
                         version = version,
-                        publishedAt = publishedAtByVersion[version],
+                        publishedAt = summary?.publishedAt,
                         markdown = stripMachineFooter(file.markdown),
+                        releaseRequestQualifiedId = summary?.releaseRequestQualifiedId,
                     ),
                 )
                 FileOutcome.NotFound -> continue
@@ -253,7 +263,13 @@ class ReleaseNotesClient(
     suspend fun listAllVersions(): ReleaseVersionsResult = when (val result = listVersions()) {
         is ListOutcome.Ok -> {
             val sorted = sortVersionsNewestFirst(
-                result.versions.map { ReleaseVersionSummary(it.version, it.publishedAt) },
+                result.versions.map {
+                    ReleaseVersionSummary(
+                        version = it.version,
+                        publishedAt = it.publishedAt,
+                        releaseRequestQualifiedId = it.releaseRequestQualifiedId,
+                    )
+                },
             )
             if (sorted.isEmpty()) ReleaseVersionsResult.Empty else ReleaseVersionsResult.Loaded(sorted)
         }
@@ -266,12 +282,14 @@ class ReleaseNotesClient(
     suspend fun fetchSingleVersion(
         version: String,
         publishedAt: String? = null,
+        releaseRequestQualifiedId: String? = null,
     ): SingleVersionNotesResult = when (val file = fetchVersion(version)) {
         is FileOutcome.Ok -> SingleVersionNotesResult.Loaded(
             VersionReleaseNotes(
                 version = version,
                 publishedAt = publishedAt,
                 markdown = stripMachineFooter(file.markdown),
+                releaseRequestQualifiedId = releaseRequestQualifiedId,
             ),
         )
         FileOutcome.NotFound -> SingleVersionNotesResult.Empty
@@ -336,6 +354,7 @@ class ReleaseNotesClient(
     companion object {
         const val MAX_VERSIONS = 50
         const val MAX_MARKDOWN_BYTES = 256 * 1024
+        const val RELEASE_REQUEST_QUALIFIED_ID_KEY = "release.request.qualified-id"
         private const val MAX_LIST_BYTES = 2 * 1024 * 1024
 
         fun baseUrl(domain: String): HttpUrl = "https://registry.qits.$domain/".toHttpUrl()
@@ -501,8 +520,19 @@ class OlderReleasesController(
                         if (nextVersions is OlderVersionsState.Loaded) {
                             val merged = LinkedHashMap<String, VersionNotesState>(nextVersions.versions.size)
                             for (summary in nextVersions.versions) {
-                                merged[summary.version] = current.notesByVersion[summary.version]
-                                    ?: VersionNotesState.Idle
+                                val existing = current.notesByVersion[summary.version]
+                                merged[summary.version] = when {
+                                    existing is VersionNotesState.Loaded &&
+                                        existing.entry.releaseRequestQualifiedId == null &&
+                                        summary.releaseRequestQualifiedId != null ->
+                                        VersionNotesState.Loaded(
+                                            existing.entry.copy(
+                                                releaseRequestQualifiedId = summary.releaseRequestQualifiedId,
+                                            ),
+                                        )
+                                    existing != null -> existing
+                                    else -> VersionNotesState.Idle
+                                }
                             }
                             current.copy(versions = nextVersions, notesByVersion = merged)
                         } else {
@@ -530,7 +560,13 @@ class OlderReleasesController(
                     loadVersion(version, summary.publishedAt)
                 }
                 val nextState = when (result) {
-                    is SingleVersionNotesResult.Loaded -> VersionNotesState.Loaded(result.entry)
+                    is SingleVersionNotesResult.Loaded -> VersionNotesState.Loaded(
+                        if (result.entry.releaseRequestQualifiedId != null || summary.releaseRequestQualifiedId == null) {
+                            result.entry
+                        } else {
+                            result.entry.copy(releaseRequestQualifiedId = summary.releaseRequestQualifiedId)
+                        },
+                    )
                     SingleVersionNotesResult.Empty -> VersionNotesState.Empty
                     SingleVersionNotesResult.NeedsSignIn -> VersionNotesState.NeedsSignIn
                     is SingleVersionNotesResult.Failed -> VersionNotesState.Failed(result.reason)
