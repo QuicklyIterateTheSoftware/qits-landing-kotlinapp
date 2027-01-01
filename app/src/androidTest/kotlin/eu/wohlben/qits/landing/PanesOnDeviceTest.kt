@@ -448,10 +448,20 @@ class PanesOnDeviceTest {
         awaitText("line-61-tail")
         compose.waitUntilDoesNotExist(hasTestTag("terminal_jump_to_bottom"), WAIT)
 
-        // Start Voice Live on AGY agent -> auto-opens terminal for that agent.
+        // Start Voice Live on AGY agent -> leaves the manually opened CLAUDE terminal attached without switching or closing it.
         compose.onAllNodesWithText("Start Voice Live")[0].performClick()
-        compose.waitUntil(WAIT) { terminal.attachedAgents.lastOrNull()?.agentId == "00000000-0000-4000-8000-0000000000a1" }
-        assertTrue(voice.state.value.isActive)
+        awaitText("Voice Live")
+        compose.onNodeWithTag("voice_live_bar").assertIsDisplayed()
+        compose.runOnIdle {
+            assertTrue(voice.state.value.isActive)
+            assertEquals("00000000-0000-4000-8000-0000000000a1", voice.startedAgents.last().agentId)
+            assertEquals(1, terminal.attachedAgents.size)
+            assertEquals("00000000-0000-4000-8000-0000000000a2", terminal.attachedAgents.last().agentId)
+            assertEquals("00000000-0000-4000-8000-0000000000a2", terminal.state.value.agent?.agentId)
+            assertEquals(0, terminal.detaches)
+        }
+        compose.onNodeWithTag("native_terminal_pane").assertIsDisplayed()
+        compose.onNodeWithText("line-61-tail").assertIsDisplayed()
 
         // Switching to Work tab detaches terminal socket without interrupting active Voice Live.
         val detachesBeforeTabSwitch = terminal.detaches
@@ -461,10 +471,11 @@ class PanesOnDeviceTest {
         assertTrue(voice.state.value.isActive)
         assertEquals(0, voice.stops)
 
-        // Returning to Agents tab re-attaches terminal automatically while Voice Live stays active.
+        // Returning to Agents tab re-attaches the same manually opened CLAUDE terminal while Voice Live stays active.
         val attachesBeforeReturn = terminal.attachedAgents.size
         compose.onNode(hasText("Agents") and isSelectable()).performClick()
         compose.waitUntil(WAIT) { terminal.attachedAgents.size > attachesBeforeReturn }
+        assertEquals("00000000-0000-4000-8000-0000000000a2", terminal.attachedAgents.last().agentId)
         compose.onNodeWithTag("native_terminal_pane").assertIsDisplayed()
         assertTrue(voice.state.value.isActive)
 
@@ -473,6 +484,119 @@ class PanesOnDeviceTest {
         compose.waitUntilDoesNotExist(hasTestTag("native_terminal_pane"), WAIT)
         assertTrue(voice.state.value.isActive)
         assertEquals(0, voice.stops)
+    }
+
+    @Test
+    fun voiceLiveDoesNotAutoOpenTerminalAndManualToggleWorksWithOrWithoutVoice() {
+        val voice = StubVoiceLiveHandle()
+        val terminal = StubTerminalStreamHandle()
+        showPanes(voice = voice, terminal = terminal)
+
+        compose.onNode(hasText("Agents") and isSelectable()).performClick()
+        awaitText("1/2 demo-4 Fix empty ranges")
+        awaitText("other-9")
+        compose.onNodeWithTag("native_terminal_pane").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(terminal.attachedAgents.isEmpty()) }
+
+        // Manual Terminal / Hide terminal / Close toggling without active Voice Live.
+        compose.onAllNodesWithText("Terminal")[0].performClick()
+        compose.waitUntil(WAIT) { terminal.attachedAgents.size == 1 }
+        assertEquals("00000000-0000-4000-8000-0000000000a1", terminal.attachedAgents.last().agentId)
+        compose.onNodeWithTag("native_terminal_pane").assertIsDisplayed()
+
+        scrollTo("Hide terminal")
+        click("Hide terminal")
+        compose.waitUntilDoesNotExist(hasTestTag("native_terminal_pane"), WAIT)
+        compose.runOnIdle { assertEquals(1, terminal.detaches) }
+
+        compose.onAllNodesWithText("Terminal")[0].performClick()
+        compose.waitUntil(WAIT) { terminal.attachedAgents.size == 2 }
+        compose.onNodeWithTag("native_terminal_pane").assertIsDisplayed()
+
+        compose.onNodeWithTag("terminal_close").performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("native_terminal_pane"), WAIT)
+        compose.runOnIdle { assertEquals(2, terminal.detaches) }
+
+        // Connecting and Live Voice Live on AGY with no terminal open does not auto-open or attach terminal.
+        compose.runOnIdle {
+            voice.setState(
+                VoiceLiveState.Connecting(
+                    VoiceAgentRef(
+                        agentId = "00000000-0000-4000-8000-0000000000a1",
+                        title = "1/2 demo-4 Fix empty ranges",
+                        harness = "AGY",
+                    ),
+                ),
+            )
+        }
+        awaitText("Connecting Voice Live…")
+        compose.onNodeWithTag("native_terminal_pane").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(2, terminal.attachedAgents.size) }
+
+        compose.runOnIdle { voice.setState(VoiceLiveState.Idle) }
+        compose.waitUntilDoesNotExist(hasTestTag("voice_live_bar"), WAIT)
+
+        compose.onAllNodesWithText("Start Voice Live")[0].performClick()
+        awaitText("Voice Live")
+        compose.onNodeWithTag("voice_live_bar").assertIsDisplayed()
+        compose.onNodeWithTag("native_terminal_pane").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals("00000000-0000-4000-8000-0000000000a1", voice.startedAgents.last().agentId)
+            assertEquals("AGY", voice.startedAgents.last().harness)
+            assertEquals(2, terminal.attachedAgents.size)
+        }
+
+        compose.onNode(hasText("Stop") and hasClickAction()).performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("voice_live_bar"), WAIT)
+        compose.onNodeWithTag("native_terminal_pane").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(2, terminal.attachedAgents.size) }
+
+        // Starting Voice Live on CLAUDE with no terminal open does not auto-open or attach terminal.
+        compose.onAllNodesWithText("Start Voice Live")[1].performClick()
+        awaitText("Voice Live")
+        compose.onNodeWithTag("voice_live_bar").assertIsDisplayed()
+        compose.onNodeWithTag("native_terminal_pane").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals("00000000-0000-4000-8000-0000000000a2", voice.startedAgents.last().agentId)
+            assertEquals("CLAUDE", voice.startedAgents.last().harness)
+            assertEquals(2, terminal.attachedAgents.size)
+        }
+
+        // Manual Terminal / Hide terminal works while Voice Live is active.
+        compose.onAllNodesWithText("Terminal")[0].performClick()
+        compose.waitUntil(WAIT) { terminal.attachedAgents.size == 3 }
+        assertEquals("00000000-0000-4000-8000-0000000000a1", terminal.attachedAgents.last().agentId)
+        compose.onNodeWithTag("native_terminal_pane").assertIsDisplayed()
+        assertTrue(voice.state.value.isActive)
+
+        scrollTo("Hide terminal")
+        click("Hide terminal")
+        compose.waitUntilDoesNotExist(hasTestTag("native_terminal_pane"), WAIT)
+        compose.runOnIdle {
+            assertEquals(3, terminal.detaches)
+            assertTrue(voice.state.value.isActive)
+        }
+
+        // Stopping Voice Live does not close a manually opened native terminal.
+        compose.onAllNodesWithText("Terminal")[1].performClick()
+        compose.waitUntil(WAIT) { terminal.attachedAgents.size == 4 }
+        assertEquals("00000000-0000-4000-8000-0000000000a2", terminal.attachedAgents.last().agentId)
+        compose.onNodeWithTag("native_terminal_pane").assertIsDisplayed()
+
+        compose.onNode(hasText("Stop") and hasClickAction()).performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("voice_live_bar"), WAIT)
+        compose.onNodeWithTag("native_terminal_pane").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(VoiceLiveState.Idle, voice.state.value)
+            assertEquals(4, terminal.attachedAgents.size)
+            assertEquals(3, terminal.detaches)
+            assertEquals("00000000-0000-4000-8000-0000000000a2", terminal.state.value.agent?.agentId)
+        }
+
+        // Manual Close still closes the terminal after Voice Live has stopped.
+        compose.onNodeWithTag("terminal_close").performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("native_terminal_pane"), WAIT)
+        compose.runOnIdle { assertEquals(4, terminal.detaches) }
     }
 
     @Test
@@ -527,6 +651,10 @@ class PanesOnDeviceTest {
         override val state: StateFlow<VoiceLiveState> = _state.asStateFlow()
         val startedAgents = mutableListOf<VoiceAgentRef>()
         var stops = 0
+
+        fun setState(state: VoiceLiveState) {
+            _state.value = state
+        }
 
         override fun start(agent: VoiceAgentRef) {
             startedAgents += agent

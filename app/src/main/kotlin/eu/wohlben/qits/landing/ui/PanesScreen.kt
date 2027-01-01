@@ -126,8 +126,6 @@ fun PanesScreen(
 
     var selectedTerminalAgentId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTerminalAgentTitle by rememberSaveable { mutableStateOf<String?>(null) }
-    var dismissedTerminalForVoiceAgentId by rememberSaveable { mutableStateOf<String?>(null) }
-    var lastActiveVoiceAgentId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val selectedTerminalAgent = selectedTerminalAgentId?.let { id ->
         TerminalAgentRef(id, selectedTerminalAgentTitle ?: id.take(8))
@@ -140,26 +138,6 @@ fun PanesScreen(
         is VoiceLiveState.Connecting -> vs.agent
         is VoiceLiveState.Live -> vs.agent
         else -> null
-    }
-
-    // Auto-open the native terminal pane when Voice Live becomes active for an agent, unless the
-    // user explicitly closed the terminal for that active Voice Live session.
-    LaunchedEffect(activeVoiceAgent?.agentId, activeVoiceAgent?.title, terminal != null) {
-        if (terminal == null) return@LaunchedEffect
-        if (activeVoiceAgent != null) {
-            if (activeVoiceAgent.agentId != lastActiveVoiceAgentId) {
-                lastActiveVoiceAgentId = activeVoiceAgent.agentId
-                dismissedTerminalForVoiceAgentId = null
-                selectedTerminalAgentId = activeVoiceAgent.agentId
-                selectedTerminalAgentTitle = activeVoiceAgent.title
-            } else if (selectedTerminalAgentId == null && dismissedTerminalForVoiceAgentId != activeVoiceAgent.agentId) {
-                selectedTerminalAgentId = activeVoiceAgent.agentId
-                selectedTerminalAgentTitle = activeVoiceAgent.title
-            }
-        } else {
-            lastActiveVoiceAgentId = null
-            dismissedTerminalForVoiceAgentId = null
-        }
     }
 
     // Bind streaming terminal socket lifecycle strictly to being on the Agents tab with an open
@@ -419,17 +397,11 @@ fun PanesScreen(
                             terminalState = terminalState,
                             onOpenTerminal = terminal?.let {
                                 { agent ->
-                                    if (dismissedTerminalForVoiceAgentId == agent.agentId) {
-                                        dismissedTerminalForVoiceAgentId = null
-                                    }
                                     selectedTerminalAgentId = agent.agentId
                                     selectedTerminalAgentTitle = agent.title
                                 }
                             },
                             onCloseTerminal = {
-                                if (activeVoiceAgent != null && selectedTerminalAgentId == activeVoiceAgent.agentId) {
-                                    dismissedTerminalForVoiceAgentId = activeVoiceAgent.agentId
-                                }
                                 selectedTerminalAgentId = null
                                 selectedTerminalAgentTitle = null
                             },
