@@ -1,5 +1,6 @@
 package eu.wohlben.qits.landing.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,8 +33,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.update.OlderReleasesController
@@ -44,13 +48,21 @@ import eu.wohlben.qits.landing.update.ReleaseVersionsResult
 import eu.wohlben.qits.landing.update.SingleVersionNotesResult
 import eu.wohlben.qits.landing.update.VersionNotesState
 import eu.wohlben.qits.landing.update.VersionReleaseNotes
+import eu.wohlben.qits.landing.web.NavigationAction
+import eu.wohlben.qits.landing.web.WebAddress
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-/** Identifies the version delta to display in [ReleaseNotesDialog]. */
-data class ReleaseNotesRequest(
-    val previousVersion: String?,
-    val newVersion: String,
-)
+/** Identifies which release notes view to display in [ReleaseNotesDialog]. */
+sealed interface ReleaseNotesRequest {
+    /** Multi-version delta between [previousVersion] (exclusive) and [newVersion] (inclusive). */
+    data class Delta(
+        val previousVersion: String?,
+        val newVersion: String,
+    ) : ReleaseNotesRequest
+
+    /** Lazily paginated list of all published releases, newest first. */
+    data object AllReleases : ReleaseNotesRequest
+}
 
 private enum class ReleaseNotesMode { Delta, Older }
 
@@ -60,9 +72,10 @@ private sealed interface ReleaseNotesUiState {
 }
 
 /**
- * Scrollable modal dialog showing combined multi-version delta release notes fetched from
- * qits-artifacts, with an Older releases action that switches to a lazily paginated list of all
- * published versions. Cancels in-flight fetches automatically when dismissed.
+ * Scrollable modal dialog showing release notes fetched from qits-artifacts: either a combined
+ * multi-version delta ([ReleaseNotesRequest.Delta]) with an Older releases switch, or directly
+ * the lazily paginated list of all published versions ([ReleaseNotesRequest.AllReleases]).
+ * Cancels in-flight fetches automatically when dismissed.
  */
 @Composable
 fun ReleaseNotesDialog(
@@ -73,17 +86,64 @@ fun ReleaseNotesDialog(
     loadVersion: suspend (version: String, publishedAt: String?) -> SingleVersionNotesResult = { _, _ ->
         SingleVersionNotesResult.Empty
     },
+    domain: String = "",
+    onOpenInWeb: ((String) -> Unit)? = null,
 ) {
-    var mode by remember(request) { mutableStateOf(ReleaseNotesMode.Delta) }
+    val dialogScope = rememberCoroutineScope()
+    var mode by remember(request) {
+        mutableStateOf(
+            if (request is ReleaseNotesRequest.AllReleases) ReleaseNotesMode.Older else ReleaseNotesMode.Delta,
+        )
+    }
     var attempt by remember(request) { mutableIntStateOf(0) }
     var uiState by remember(request) { mutableStateOf<ReleaseNotesUiState>(ReleaseNotesUiState.Loading) }
-    var olderController by remember(request) { mutableStateOf<OlderReleasesController?>(null) }
-    val dialogScope = rememberCoroutineScope()
+    var olderController by remember(request) {
+        mutableStateOf(
+            if (request is ReleaseNotesRequest.AllReleases) {
+                OlderReleasesController(
+                    scope = dialogScope,
+                    listVersions = listVersions,
+                    loadVersion = loadVersion,
+                )
+            } else {
+                null
+            },
+        )
+    }
 
-    if (mode == ReleaseNotesMode.Delta) {
+    if (mode == ReleaseNotesMode.Delta && request is ReleaseNotesRequest.Delta) {
         LaunchedEffect(request, attempt) {
             uiState = ReleaseNotesUiState.Loading
             uiState = ReleaseNotesUiState.Settled(load(request.previousVersion, request.newVersion))
+        }
+    }
+
+    LaunchedEffect(request) {
+        if (request is ReleaseNotesRequest.AllReleases) {
+            olderController?.start()
+        }
+    }
+
+    val trimmedDomain = domain.trim()
+    val openReleaseRequest: ((String) -> Unit)? = if (onOpenInWeb != null && trimmedDomain.isNotEmpty()) {
+        { qualifiedId ->
+            onDismiss()
+            onOpenInWeb(WebAddress.releaseRequest(trimmedDomain, qualifiedId))
+        }
+    } else {
+        null
+    }
+    val uriHandler = LocalUriHandler.current
+    val openMarkdownLink: (String) -> Unit = remember(uriHandler, trimmedDomain, onOpenInWeb, onDismiss) {
+        { url ->
+            if (onOpenInWeb != null && trimmedDomain.isNotEmpty() &&
+                WebAddress.classify(url, trimmedDomain) == NavigationAction.IN_APP
+            ) {
+                onDismiss()
+                onOpenInWeb(url)
+            } else {
+                runCatching { uriHandler.openUri(url) }
+            }
         }
     }
 
@@ -97,13 +157,13 @@ fun ReleaseNotesDialog(
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Text(
-                    text = when (mode) {
-                        ReleaseNotesMode.Older -> stringResource(R.string.release_notes_all_releases)
-                        ReleaseNotesMode.Delta -> if (request.previousVersion != null) {
+                    text = when {
+                        mode == ReleaseNotesMode.Older || request !is ReleaseNotesRequest.Delta ->
+                            stringResource(R.string.release_notes_all_releases)
+                        request.previousVersion != null ->
                             stringResource(R.string.release_notes_range, request.previousVersion, request.newVersion)
-                        } else {
+                        else ->
                             stringResource(R.string.release_notes_version, request.newVersion)
-                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -116,11 +176,17 @@ fun ReleaseNotesDialog(
                 ReleaseNotesMode.Delta -> DeltaReleaseNotesBody(
                     uiState = uiState,
                     onRetry = { attempt++ },
+                    onOpenReleaseRequest = openReleaseRequest,
+                    onLinkClick = openMarkdownLink,
                 )
                 ReleaseNotesMode.Older -> {
                     val controller = olderController
                     if (controller != null) {
-                        OlderReleasesBody(controller = controller)
+                        OlderReleasesBody(
+                            controller = controller,
+                            onOpenReleaseRequest = openReleaseRequest,
+                            onLinkClick = openMarkdownLink,
+                        )
                     }
                 }
             }
@@ -165,6 +231,8 @@ fun ReleaseNotesDialog(
 private fun DeltaReleaseNotesBody(
     uiState: ReleaseNotesUiState,
     onRetry: () -> Unit,
+    onOpenReleaseRequest: ((String) -> Unit)?,
+    onLinkClick: (String) -> Unit,
 ) {
     when (uiState) {
         ReleaseNotesUiState.Loading -> Box(
@@ -210,7 +278,11 @@ private fun DeltaReleaseNotesBody(
                     if (index > 0) {
                         HorizontalDivider()
                     }
-                    VersionReleaseNotesSection(entry)
+                    VersionReleaseNotesSection(
+                        entry = entry,
+                        onOpenReleaseRequest = onOpenReleaseRequest,
+                        onLinkClick = onLinkClick,
+                    )
                 }
             }
         }
@@ -218,7 +290,11 @@ private fun DeltaReleaseNotesBody(
 }
 
 @Composable
-private fun OlderReleasesBody(controller: OlderReleasesController) {
+private fun OlderReleasesBody(
+    controller: OlderReleasesController,
+    onOpenReleaseRequest: ((String) -> Unit)?,
+    onLinkClick: (String) -> Unit,
+) {
     val state by controller.state.collectAsState()
     when (val versionsState = state.versions) {
         OlderVersionsState.Loading -> Box(
@@ -301,6 +377,8 @@ private fun OlderReleasesBody(controller: OlderReleasesController) {
                             summary = summary,
                             state = noteState,
                             onRetry = { controller.retryVersion(summary.version) },
+                            onOpenReleaseRequest = onOpenReleaseRequest,
+                            onLinkClick = onLinkClick,
                         )
                     }
                 }
@@ -314,16 +392,18 @@ private fun OlderReleaseVersionItem(
     summary: ReleaseVersionSummary,
     state: VersionNotesState,
     onRetry: () -> Unit,
+    onOpenReleaseRequest: ((String) -> Unit)?,
+    onLinkClick: (String) -> Unit,
 ) {
+    val releaseRequestQualifiedId = summary.releaseRequestQualifiedId
+        ?: (state as? VersionNotesState.Loaded)?.entry?.releaseRequestQualifiedId
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = summary.version,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
+        ReleaseVersionHeader(
+            version = summary.version,
+            publishedAt = summary.publishedAt,
+            releaseRequestQualifiedId = releaseRequestQualifiedId,
+            onOpenReleaseRequest = onOpenReleaseRequest,
         )
-        summary.publishedAt?.let { published ->
-            Quiet(localTime(published))
-        }
         when (state) {
             VersionNotesState.Idle, VersionNotesState.Loading -> Row(
                 modifier = Modifier
@@ -343,7 +423,10 @@ private fun OlderReleaseVersionItem(
                 )
             }
             is VersionNotesState.Loaded -> SelectionContainer {
-                MarkdownContent(markdown = state.entry.markdown)
+                MarkdownContent(
+                    markdown = state.entry.markdown,
+                    onLinkClick = onLinkClick,
+                )
             }
             VersionNotesState.Empty -> Text(
                 text = stringResource(R.string.release_notes_version_empty),
@@ -374,18 +457,67 @@ private fun OlderReleaseVersionItem(
 }
 
 @Composable
-private fun VersionReleaseNotesSection(entry: VersionReleaseNotes) {
-    SelectionContainer {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = entry.version,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
+private fun VersionReleaseNotesSection(
+    entry: VersionReleaseNotes,
+    onOpenReleaseRequest: ((String) -> Unit)?,
+    onLinkClick: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ReleaseVersionHeader(
+            version = entry.version,
+            publishedAt = entry.publishedAt,
+            releaseRequestQualifiedId = entry.releaseRequestQualifiedId,
+            onOpenReleaseRequest = onOpenReleaseRequest,
+        )
+        SelectionContainer {
+            MarkdownContent(
+                markdown = entry.markdown,
+                onLinkClick = onLinkClick,
             )
-            entry.publishedAt?.let { published ->
-                Quiet(localTime(published))
+        }
+    }
+}
+
+@Composable
+private fun ReleaseVersionHeader(
+    version: String,
+    publishedAt: String?,
+    releaseRequestQualifiedId: String?,
+    onOpenReleaseRequest: ((String) -> Unit)?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = version,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        publishedAt?.let { published ->
+            Quiet(localTime(published))
+        }
+        val qualifiedId = releaseRequestQualifiedId?.trim()?.takeIf { it.isNotEmpty() }
+        if (qualifiedId != null) {
+            val label = stringResource(R.string.release_notes_release_request, qualifiedId)
+            if (onOpenReleaseRequest != null) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        textDecoration = TextDecoration.Underline,
+                    ),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable(
+                            role = Role.Button,
+                            onClick = { onOpenReleaseRequest(qualifiedId) },
+                        )
+                        .padding(vertical = 2.dp)
+                        .testTag("release_notes_request_link_$version"),
+                )
+            } else {
+                Quiet(
+                    text = label,
+                    modifier = Modifier.testTag("release_notes_request_link_$version"),
+                )
             }
-            MarkdownContent(markdown = entry.markdown)
         }
     }
 }

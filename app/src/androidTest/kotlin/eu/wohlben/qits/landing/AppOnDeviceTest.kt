@@ -11,6 +11,7 @@ import android.security.keystore.KeyProperties
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -372,6 +373,39 @@ class AppOnDeviceTest {
             1,
             estate.count("GET ${FakeEstate.CHANGELOG_VERSIONS}/-/2027.101.905/CHANGELOG.md"),
         )
+    }
+
+    /** qits-6171: up-to-date install exposes Past releases directly and links each release to its release request in Web. */
+    @Test
+    fun pastReleasesButtonOpensAllReleasesOnUpToDateInstallAndNavigatesReleaseRequestToWebTab() {
+        knownVersion(1, "dev")
+        val app = startOverAnEstate()
+
+        openPhoneTab()
+        compose.onNodeWithTag("updated_release_notes").assertDoesNotExist()
+        compose.onNodeWithTag("update_offer_release_notes").assertDoesNotExist()
+        compose.onNodeWithTag("home_past_releases").performScrollTo().assertIsDisplayed().performClick()
+
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_older_list"), WAIT)
+        awaitText(context.getString(R.string.release_notes_all_releases))
+        compose.onNodeWithTag("release_notes_older").assertDoesNotExist()
+        awaitText("Added multi-version release notes")
+        compose.onNodeWithTag("release_notes_request_link_2027.101.1532").assertIsDisplayed()
+        awaitText(context.getString(R.string.release_notes_release_request, "qits-rr-42"))
+
+        // Version without release.request.qualified-id metadata omits the release request link.
+        compose.onNodeWithTag("release_notes_older_list").performScrollToKey("2.0")
+        awaitText("Updated to 2.0")
+        compose.onNodeWithTag("release_notes_request_link_2.0").assertDoesNotExist()
+
+        if (app.webProxy.supported) {
+            compose.onNodeWithTag("release_notes_older_list").performScrollToKey("2027.101.1532")
+            compose.onNodeWithTag("release_notes_request_link_2027.101.1532").assertIsDisplayed().performClick()
+
+            compose.waitUntilDoesNotExist(hasTestTag("release_notes_dialog"), WAIT)
+            compose.onNode(hasText(context.getString(R.string.tab_web)) and isSelectable()).assertIsSelected()
+            compose.onNodeWithTag("home_past_releases").assertDoesNotExist()
+        }
     }
 
     /** qits-5070: a start in the background, which only delivers the install's result, keeps the notice. */

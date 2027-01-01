@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,6 +80,8 @@ fun HomeScreen(
     onLoadVersionReleaseNotes: suspend (version: String, publishedAt: String?) -> SingleVersionNotesResult = { _, _ ->
         SingleVersionNotesResult.Empty
     },
+    webDomain: String = info.domain,
+    onOpenInWeb: ((String) -> Unit)? = null,
 ) {
     // Keyed on foregrounds: when the app last came to the front.
     var refreshedAt by remember { mutableStateOf<LocalTime?>(null) }
@@ -92,6 +95,8 @@ fun HomeScreen(
             load = onLoadReleaseNotes,
             listVersions = onListReleaseVersions,
             loadVersion = onLoadVersionReleaseNotes,
+            domain = webDomain,
+            onOpenInWeb = onOpenInWeb,
             onDismiss = { releaseNotesRequest = null },
         )
     }
@@ -132,12 +137,20 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     when (session) {
-                        SessionState.SignedIn -> Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(text = stringResource(R.string.signed_in), style = MaterialTheme.typography.bodyMedium)
-                            TextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) }
+                        SessionState.SignedIn -> {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(text = stringResource(R.string.signed_in), style = MaterialTheme.typography.bodyMedium)
+                                TextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) }
+                            }
+                            OutlinedButton(
+                                onClick = { releaseNotesRequest = ReleaseNotesRequest.AllReleases },
+                                modifier = Modifier.testTag("home_past_releases"),
+                            ) {
+                                Text(stringResource(R.string.home_past_releases))
+                            }
                         }
                         is SessionState.SignedOut -> SignInCard(
                             session, signIn, onSignIn, onRegister.takeIf { enroll.register }, onEnrollAgain,
@@ -154,7 +167,7 @@ fun HomeScreen(
                     updated = notice,
                     onDismiss = onDismissUpdated,
                     onReleaseNotes = {
-                        releaseNotesRequest = ReleaseNotesRequest(
+                        releaseNotesRequest = ReleaseNotesRequest.Delta(
                             previousVersion = notice.previousVersion,
                             newVersion = notice.version,
                         )
@@ -167,7 +180,7 @@ fun HomeScreen(
                 onDismiss = onDismissUpdate,
                 onAllowInstalls = onAllowInstalls,
                 onReleaseNotes = { newVersion ->
-                    releaseNotesRequest = ReleaseNotesRequest(
+                    releaseNotesRequest = ReleaseNotesRequest.Delta(
                         previousVersion = info.versionName,
                         newVersion = newVersion,
                     )

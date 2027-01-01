@@ -3,14 +3,17 @@ package eu.wohlben.qits.landing
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import eu.wohlben.qits.integrations.android.update.ApkRelease
@@ -58,15 +61,18 @@ class ReleaseNotesOnDeviceTest {
 
     private fun showHome(
         info: AppInfo = AppInfo("2026.1231.212113", 1, "example.test"),
+        enroll: EnrollState = EnrollState.Enrolled("peer", "pixel-8"),
+        session: SessionState = SessionState.SignedIn,
         update: UpdateState = UpdateState.Idle,
         updated: UpdatedInfo? = null,
         onDismissUpdated: () -> Unit = {},
         onAcceptUpdate: () -> Unit = {},
-        onLoadReleaseNotes: suspend (String?, String) -> ReleaseNotesResult,
+        onLoadReleaseNotes: suspend (String?, String) -> ReleaseNotesResult = { _, _ -> ReleaseNotesResult.Empty },
         onListReleaseVersions: suspend () -> ReleaseVersionsResult = { ReleaseVersionsResult.Empty },
         onLoadVersionReleaseNotes: suspend (String, String?) -> SingleVersionNotesResult = { _, _ ->
             SingleVersionNotesResult.Empty
         },
+        onOpenInWeb: ((String) -> Unit)? = null,
     ) {
         compose.setContent {
             QitsTheme {
@@ -75,10 +81,10 @@ class ReleaseNotesOnDeviceTest {
                     tunnel = TunnelController.State.Up(1080),
                     foregrounds = 1,
                     update = update,
-                    enroll = EnrollState.Enrolled("peer", "pixel-8"),
+                    enroll = enroll,
                     defaultDeviceName = "pixel-8",
                     onEnroll = { _, _ -> },
-                    session = SessionState.SignedIn,
+                    session = session,
                     signIn = SignInState.Idle,
                     onSignIn = {},
                     onSignOut = {},
@@ -90,6 +96,7 @@ class ReleaseNotesOnDeviceTest {
                     onLoadReleaseNotes = onLoadReleaseNotes,
                     onListReleaseVersions = onListReleaseVersions,
                     onLoadVersionReleaseNotes = onLoadVersionReleaseNotes,
+                    onOpenInWeb = onOpenInWeb,
                 )
             }
         }
@@ -421,6 +428,189 @@ class ReleaseNotesOnDeviceTest {
         compose.onNodeWithText("Segments verified: 2 / 4").assertIsDisplayed()
         compose.onNodeWithTag("update_download_retrying").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Retrying segment 3 (attempt 2/5)…").assertIsDisplayed()
+    }
+
+    @Test
+    fun pastReleasesButtonAlwaysVisibleWhenSignedInAndOpensAllReleasesDirectly() {
+        val versions = (1..10).map { i ->
+            ReleaseVersionSummary(
+                version = "2027.101.${i * 100}",
+                publishedAt = "2027-01-01T00:00:00Z",
+                releaseRequestQualifiedId = if (i % 2 == 0) "qits-rr-$i" else null,
+            )
+        }
+        var deltaCalls = 0
+        val fetched = CopyOnWriteArrayList<String>()
+
+        showHome(
+            update = UpdateState.UpToDate("2027.101.1000"),
+            updated = null,
+            onLoadReleaseNotes = { _, _ ->
+                deltaCalls++
+                ReleaseNotesResult.Empty
+            },
+            onListReleaseVersions = { ReleaseVersionsResult.Loaded(versions) },
+            onLoadVersionReleaseNotes = { version, publishedAt ->
+                fetched += version
+                SingleVersionNotesResult.Loaded(
+                    VersionReleaseNotes(version, publishedAt, "- Body for $version"),
+                )
+            },
+        )
+
+        compose.onNodeWithTag("updated_release_notes").assertDoesNotExist()
+        compose.onNodeWithTag("update_offer_release_notes").assertDoesNotExist()
+        compose.onNodeWithTag("home_past_releases").performScrollTo().assertIsDisplayed().performClick()
+
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_older_list"), WAIT)
+        compose.onNodeWithText(compose.activity.getString(R.string.release_notes_all_releases)).assertIsDisplayed()
+        compose.onNodeWithTag("release_notes_older").assertDoesNotExist()
+        assertEquals("Opening Past releases must not run a delta fetch", 0, deltaCalls)
+
+        compose.waitUntilAtLeastOneExists(hasText("Body for 2027.101.1000", substring = true), WAIT)
+        assertFalse("Far-down version must stay unfetched before scrolling", "2027.101.100" in fetched)
+
+        compose.onNodeWithTag("release_notes_older_list").performScrollToKey("2027.101.100")
+        compose.waitUntilAtLeastOneExists(hasText("Body for 2027.101.100", substring = true), WAIT)
+        assertEquals(0, deltaCalls)
+    }
+
+    @Test
+    fun pastReleasesButtonHiddenWhenSignedOut() {
+        showHome(session = SessionState.SignedOut())
+        compose.onNodeWithTag("home_past_releases").assertDoesNotExist()
+    }
+
+    @Test
+    fun releaseRequestLinkRendersInDeltaAndAllReleasesAndNavigatesToWeb() {
+        val openedUrls = mutableListOf<String>()
+        showHome(
+            info = AppInfo("2026.1231.212113", 1, "example.test"),
+            updated = UpdatedInfo(version = "2027.101.1532", previousVersion = "2026.1231.212113"),
+            onLoadReleaseNotes = { _, _ ->
+                ReleaseNotesResult.Loaded(
+                    listOf(
+                        VersionReleaseNotes(
+                            version = "2027.101.1532",
+                            publishedAt = "2027-01-01T00:15:32Z",
+                            markdown = "- Delta item with RR",
+                            releaseRequestQualifiedId = "qits-rr-42",
+                        ),
+                        VersionReleaseNotes(
+                            version = "2027.101.905",
+                            publishedAt = "2027-01-01T00:09:05Z",
+                            markdown = "- Delta item without RR",
+                            releaseRequestQualifiedId = null,
+                        ),
+                    ),
+                )
+            },
+            onListReleaseVersions = {
+                ReleaseVersionsResult.Loaded(
+                    listOf(
+                        ReleaseVersionSummary("2027.101.1532", "2027-01-01T00:15:32Z", "qits-rr-42"),
+                        ReleaseVersionSummary("2027.101.905", "2027-01-01T00:09:05Z", "qits-rr-41"),
+                        ReleaseVersionSummary("2.0", "2027-01-01T00:00:00Z", null),
+                    ),
+                )
+            },
+            onLoadVersionReleaseNotes = { version, publishedAt ->
+                SingleVersionNotesResult.Loaded(
+                    VersionReleaseNotes(version, publishedAt, "- All releases body for $version"),
+                )
+            },
+            onOpenInWeb = { openedUrls += it },
+        )
+
+        // 1. Delta mode: link shown when present, omitted when absent, clicking dismisses & opens in Web.
+        compose.onNodeWithTag("updated_release_notes").performScrollTo().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_content"), WAIT)
+        compose.onNodeWithTag("release_notes_request_link_2027.101.905").assertDoesNotExist()
+        val deltaLink = compose.onNodeWithTag("release_notes_request_link_2027.101.1532")
+            .assertIsDisplayed()
+            .assert(hasClickAction())
+        compose.onNodeWithText("Release request qits-rr-42").assertIsDisplayed()
+        deltaLink.performClick()
+
+        compose.waitUntilDoesNotExist(hasTestTag("release_notes_dialog"), WAIT)
+        assertEquals(listOf("https://qits.example.test/releases/requests/qits-rr-42"), openedUrls)
+
+        // 2. All releases mode (via Past releases): link shown when present, omitted when absent, clicking opens in Web.
+        compose.onNodeWithTag("home_past_releases").performScrollTo().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_older_list"), WAIT)
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_request_link_2027.101.905"), WAIT)
+        compose.onNodeWithTag("release_notes_older_list").performScrollToKey("2.0")
+        compose.waitUntilAtLeastOneExists(hasText("All releases body for 2.0", substring = true), WAIT)
+        compose.onNodeWithTag("release_notes_request_link_2.0").assertDoesNotExist()
+
+        compose.onNodeWithTag("release_notes_older_list").performScrollToKey("2027.101.905")
+        compose.onNodeWithTag("release_notes_request_link_2027.101.905")
+            .assertIsDisplayed()
+            .assert(hasClickAction())
+            .performClick()
+
+        compose.waitUntilDoesNotExist(hasTestTag("release_notes_dialog"), WAIT)
+        assertEquals(
+            listOf(
+                "https://qits.example.test/releases/requests/qits-rr-42",
+                "https://qits.example.test/releases/requests/qits-rr-41",
+            ),
+            openedUrls,
+        )
+    }
+
+    @Test
+    fun releaseRequestLinkRendersAsNonClickableMutedTextWhenWebUnavailable() {
+        showHome(
+            updated = UpdatedInfo(version = "2027.101.1532", previousVersion = null),
+            onLoadReleaseNotes = { _, _ ->
+                ReleaseNotesResult.Loaded(
+                    listOf(
+                        VersionReleaseNotes(
+                            version = "2027.101.1532",
+                            publishedAt = null,
+                            markdown = "- Notes",
+                            releaseRequestQualifiedId = "qits-rr-42",
+                        ),
+                    ),
+                )
+            },
+            onOpenInWeb = null,
+        )
+
+        compose.onNodeWithTag("updated_release_notes").performScrollTo().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_content"), WAIT)
+        compose.onNodeWithTag("release_notes_request_link_2027.101.1532")
+            .assertIsDisplayed()
+            .assert(hasClickAction().not())
+    }
+
+    @Test
+    fun inDomainMarkdownLinkInReleaseNotesOpensInWebAndDismissesDialog() {
+        val openedUrls = mutableListOf<String>()
+        showHome(
+            info = AppInfo("2026.1231.212113", 1, "example.test"),
+            updated = UpdatedInfo(version = "2027.101.1532", previousVersion = null),
+            onLoadReleaseNotes = { _, _ ->
+                ReleaseNotesResult.Loaded(
+                    listOf(
+                        VersionReleaseNotes(
+                            version = "2027.101.1532",
+                            publishedAt = null,
+                            markdown = "See [qits-6171](https://qits.example.test/work/detail/qits-6171) for details.",
+                        ),
+                    ),
+                )
+            },
+            onOpenInWeb = { openedUrls += it },
+        )
+
+        compose.onNodeWithTag("updated_release_notes").performScrollTo().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("release_notes_content"), WAIT)
+        compose.onNodeWithText("See qits-6171 for details.").performFirstLinkClick()
+
+        compose.waitUntilDoesNotExist(hasTestTag("release_notes_dialog"), WAIT)
+        assertEquals(listOf("https://qits.example.test/work/detail/qits-6171"), openedUrls)
     }
 
     private companion object {
