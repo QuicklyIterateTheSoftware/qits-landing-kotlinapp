@@ -118,7 +118,7 @@ class PanesOnDeviceTest {
                     voice = voice,
                     terminal = terminal,
                     requireMicrophonePermission = false,
-                ) { Home(SessionState.SignedIn) }
+                ) { openInWeb -> Home(SessionState.SignedIn, onOpenInWeb = openInWeb) }
             }
         }
     }
@@ -132,6 +132,7 @@ class PanesOnDeviceTest {
         onRegister: () -> Unit = {},
         signIn: SignInState = SignInState.Idle,
         onEnrollAgain: () -> Unit = {},
+        onOpenInWeb: ((String) -> Unit)? = null,
     ) = HomeScreen(
         info = AppInfo("dev", 1, FakeEstate.DOMAIN),
         tunnel = TunnelController.State.NotEnrolled,
@@ -149,6 +150,7 @@ class PanesOnDeviceTest {
         onAcceptUpdate = {},
         onDismissUpdate = {},
         onAllowInstalls = {},
+        onOpenInWeb = onOpenInWeb,
     )
 
     @Test

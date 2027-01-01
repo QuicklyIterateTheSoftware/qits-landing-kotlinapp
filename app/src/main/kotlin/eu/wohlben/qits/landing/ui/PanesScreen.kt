@@ -101,7 +101,7 @@ fun PanesScreen(
     voice: VoiceLiveHandle? = null,
     terminal: TerminalStreamHandle? = null,
     requireMicrophonePermission: Boolean = true,
-    phone: @Composable () -> Unit,
+    phone: @Composable (onOpenInWeb: ((String) -> Unit)?) -> Unit,
 ) {
     val context = LocalContext.current
     val webAvailable = webProxy != null && tunnelState != null && webProxy.supported && webDomain.isNotBlank()
@@ -374,7 +374,7 @@ fun PanesScreen(
             if (tab != PaneTab.WEB || silent) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     if (tab == PaneTab.PHONE) {
-                        phone()
+                        phone(openInWeb)
                     } else if (silent) {
                         EdgeSilentScreen(
                             reading = projects.loading,

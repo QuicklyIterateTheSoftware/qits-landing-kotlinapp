@@ -10,16 +10,21 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OlderReleasesControllerTest {
-    private fun summary(version: String) = ReleaseVersionSummary(version, "2027-01-01T00:00:00Z")
+    private fun summary(version: String, releaseRequestQualifiedId: String? = null) =
+        ReleaseVersionSummary(version, "2027-01-01T00:00:00Z", releaseRequestQualifiedId)
 
-    private fun entry(version: String, md: String = "- Notes for $version") =
-        VersionReleaseNotes(version, "2027-01-01T00:00:00Z", md)
+    private fun entry(
+        version: String,
+        md: String = "- Notes for $version",
+        releaseRequestQualifiedId: String? = null,
+    ) = VersionReleaseNotes(version, "2027-01-01T00:00:00Z", md, releaseRequestQualifiedId)
 
     @Test
     fun `sorts listed versions newest-first by numeric CalVer and reuses pre-seeded delta notes`() = runTest {
@@ -256,5 +261,50 @@ class OlderReleasesControllerTest {
         childScope.cancel()
         advanceUntilIdle()
         assertTrue(cancelled)
+    }
+
+    @Test
+    fun `propagates summary releaseRequestQualifiedId onto lazy-loaded and pre-seeded entries`() = runTest {
+        val controller = OlderReleasesController(
+            scope = this,
+            listVersions = {
+                ReleaseVersionsResult.Loaded(
+                    listOf(
+                        summary("2027.101.1532", "qits-rr-42"),
+                        summary("2027.101.905", "qits-rr-41"),
+                        summary("2026.1231.212113", null),
+                    ),
+                )
+            },
+            loadVersion = { version, _ ->
+                // Simulate single-version fetch that does not carry metadata of its own.
+                SingleVersionNotesResult.Loaded(entry(version))
+            },
+            initialEntries = listOf(entry("2027.101.1532", "## Pre-seeded", releaseRequestQualifiedId = null)),
+        )
+
+        controller.start()
+        advanceUntilIdle()
+
+        val preSeeded = assertInstanceOf(
+            VersionNotesState.Loaded::class.java,
+            controller.state.value.notesByVersion["2027.101.1532"],
+        )
+        assertEquals("qits-rr-42", preSeeded.entry.releaseRequestQualifiedId)
+
+        controller.onVisibleRangeChanged(0, 2)
+        advanceUntilIdle()
+
+        val lazyWithRr = assertInstanceOf(
+            VersionNotesState.Loaded::class.java,
+            controller.state.value.notesByVersion["2027.101.905"],
+        )
+        assertEquals("qits-rr-41", lazyWithRr.entry.releaseRequestQualifiedId)
+
+        val lazyWithoutRr = assertInstanceOf(
+            VersionNotesState.Loaded::class.java,
+            controller.state.value.notesByVersion["2026.1231.212113"],
+        )
+        assertNull(lazyWithoutRr.entry.releaseRequestQualifiedId)
     }
 }
