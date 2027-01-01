@@ -7,13 +7,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -44,12 +48,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.web.HardenedWebChromeClient
@@ -57,6 +63,8 @@ import eu.wohlben.qits.landing.web.NavigationAction
 import eu.wohlben.qits.landing.web.WebAddress
 import eu.wohlben.qits.landing.web.WebMicrophonePermissionCoordinator
 import eu.wohlben.qits.landing.web.WebProxy
+import eu.wohlben.qits.landing.web.WebPullToRefresh
+import eu.wohlben.qits.landing.web.WebPullToRefreshGesture
 import eu.wohlben.qits.landing.web.WebSecurity
 import eu.wohlben.qits.landing.web.WebSession
 import eu.wohlben.qits.landing.web.WebVoiceHint
@@ -115,10 +123,13 @@ fun WebAppScreen(
     val context = LocalContext.current
     val host = remember { WebViewHost() }
     val latestVisible by rememberUpdatedState(visible)
+    val latestProxyReady by rememberUpdatedState(proxyReady)
     val latestContext by rememberUpdatedState(context)
     val latestOnUrlChanged by rememberUpdatedState(onUrlChanged)
     val latestOnBackToNative by rememberUpdatedState(onBackToNative)
     val latestOnWebViewChanged by rememberUpdatedState(onWebViewChanged)
+    val spinnerColor = MaterialTheme.colorScheme.primary.toArgb()
+    val spinnerBackground = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
 
     var recreateCount by remember { mutableIntStateOf(0) }
     var downloadUnsupported by remember { mutableStateOf(false) }
@@ -185,6 +196,8 @@ fun WebAppScreen(
 
     fun destroyCurrentWebView() {
         host.micCoordinator?.cancelPending()
+        host.refreshLayout?.isRefreshing = false
+        host.refreshLayout?.isEnabled = false
         val view = host.webView ?: return
         host.webView = null
         host.isOnline = false
@@ -240,6 +253,13 @@ fun WebAppScreen(
                 val port = (state as? TunnelController.State.Up)?.proxyPort
                 if (port != null && applied == port) port else null
             }.collect { readyPort ->
+                if (readyPort == null) {
+                    host.refreshLayout?.isRefreshing = false
+                    host.refreshLayout?.isEnabled = false
+                } else {
+                    host.refreshLayout?.isEnabled =
+                        latestVisible && host.webView != null && !host.destroyedBySession
+                }
                 val view = host.webView ?: return@collect
                 if (readyPort == null) {
                     if (host.isOnline) {
@@ -283,9 +303,16 @@ fun WebAppScreen(
                     allowCleartextLocalhost = allowCleartextLocalhost,
                     activeVoiceAgentId = { host.activeVoiceAgentId },
                     onInDomainUrl = { latestOnUrlChanged(it) },
+                    onLoadSettled = { settled ->
+                        if (settled === host.webView) {
+                            host.refreshLayout?.isRefreshing = false
+                        }
+                    },
                     onRendererGone = { dead ->
                         if (dead === host.webView) {
                             host.micCoordinator?.cancelPending()
+                            host.refreshLayout?.isRefreshing = false
+                            host.refreshLayout?.isEnabled = false
                             host.webView = null
                             host.isOnline = false
                             host.lastOnlinePort = null
@@ -370,16 +397,43 @@ fun WebAppScreen(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
-                FrameLayout(context).apply {
+                WebViewSwipeRefreshLayout(context).apply {
+                    webViewProvider = { host.webView }
+                    setColorSchemeColors(spinnerColor)
+                    setProgressBackgroundColorSchemeColor(spinnerBackground)
+                    setOnRefreshListener {
+                        val view = host.webView
+                        if (!latestProxyReady || host.destroyedBySession || view == null) {
+                            isRefreshing = false
+                            return@setOnRefreshListener
+                        }
+                        val current = view.url
+                        if (!current.isNullOrBlank()) {
+                            view.reload()
+                        } else if (host.currentUrl.isNotEmpty()) {
+                            view.loadUrl(host.currentUrl)
+                        } else {
+                            isRefreshing = false
+                        }
+                    }
                     visibility = if (visible) View.VISIBLE else View.INVISIBLE
+                    host.refreshLayout = this
                 }
             },
-            update = { container ->
+            update = { refreshLayout ->
+                host.refreshLayout = refreshLayout
                 host.recreateGeneration = recreateCount
-                container.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+                refreshLayout.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+                refreshLayout.setColorSchemeColors(spinnerColor)
+                refreshLayout.setProgressBackgroundColorSchemeColor(spinnerBackground)
                 host.currentUrl = url
                 host.activeVoiceAgentId = normalizedVoiceAgentId
-                syncWebView(container, proxyPort, proxyReady, navigateRequest)
+                syncWebView(refreshLayout.contentFrame, proxyPort, proxyReady, navigateRequest)
+                val canRefresh = visible && proxyReady && host.webView != null && !host.destroyedBySession
+                refreshLayout.isEnabled = canRefresh
+                if (!canRefresh) {
+                    refreshLayout.isRefreshing = false
+                }
             },
         )
         if (visible && !proxyReady) {
@@ -429,6 +483,7 @@ fun WebAppScreen(
 
 private class WebViewHost {
     var webView: WebView? = null
+    var refreshLayout: WebViewSwipeRefreshLayout? = null
     var isOnline: Boolean = false
     var lastOnlinePort: Int? = null
     var handledNavigateSeq: Long = 0L
@@ -440,11 +495,69 @@ private class WebViewHost {
     var activeVoiceAgentId: String? = null
 }
 
+private class WebViewSwipeRefreshLayout(context: Context) : SwipeRefreshLayout(context) {
+    val contentFrame: FrameLayout = FrameLayout(context)
+    var webViewProvider: () -> WebView? = { null }
+    private val gesture = WebPullToRefreshGesture(ViewConfiguration.get(context).scaledTouchSlop.toFloat())
+
+    init {
+        addView(
+            contentFrame,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        setOnChildScrollUpCallback { _, _ ->
+            val webView = webViewProvider() ?: return@setOnChildScrollUpCallback true
+            gesture.isBlockedByChild(
+                webViewScrollY = webView.scrollY,
+                webViewCanScrollUp = webView.canScrollVertically(-1),
+            )
+        }
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (!isEnabled) return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val seq = gesture.onDown(ev.x, ev.y)
+                val webView = webViewProvider()
+                if (!isRefreshing && webView != null && webView.scrollY == 0 && !webView.canScrollVertically(-1)) {
+                    val localX = ev.x - contentFrame.left - webView.left
+                    val localY = ev.y - contentFrame.top - webView.top
+                    webView.evaluateJavascript(WebPullToRefresh.scrollBlockProbeScript(localX, localY)) { raw ->
+                        gesture.onProbeResult(seq, raw)
+                    }
+                }
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                gesture.onPointerDown()
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!gesture.onMove(ev.x, ev.y)) {
+                    return false
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                gesture.onUpOrCancel()
+            }
+        }
+        return super.onInterceptTouchEvent(ev)
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            gesture.onUpOrCancel()
+        }
+        return super.onTouchEvent(ev)
+    }
+}
+
 private class LandingWebViewClient(
     private val domain: String,
     private val allowCleartextLocalhost: Boolean,
     private val activeVoiceAgentId: () -> String?,
     private val onInDomainUrl: (String) -> Unit,
+    private val onLoadSettled: (WebView) -> Unit,
     private val onRendererGone: (WebView) -> Unit,
 ) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -467,6 +580,19 @@ private class LandingWebViewClient(
     override fun onPageFinished(view: WebView, url: String) {
         rememberIfInDomain(url)
         pushVoiceHintIfTrusted(view, url)
+        onLoadSettled(view)
+    }
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (request.isForMainFrame) {
+            onLoadSettled(view)
+        }
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+        if (request.isForMainFrame) {
+            onLoadSettled(view)
+        }
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {

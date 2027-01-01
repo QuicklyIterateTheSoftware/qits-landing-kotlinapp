@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.ProxyController
 import androidx.webkit.WebStorageCompat
@@ -626,6 +628,203 @@ class WebAppOnDeviceTest {
         compose.runOnUiThread { showWeb = false }
         compose.waitForIdle()
         door.close()
+    }
+
+    @Test
+    fun webAppPullToRefreshReloadsAtTopAndRespectsScrollAndTouchAction() {
+        assumeTrue("WebView PROXY_OVERRIDE required", WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE))
+
+        val tunnelState = MutableStateFlow<TunnelController.State>(TunnelController.State.Stopped)
+        val webProxy = WebProxy(tunnelState, scope)
+        val door = openDoor("pull-refresh-test")
+        tunnelState.value = TunnelController.State.Up(door.port)
+        await("WebProxy applies pull-refresh-test door") { webProxy.appliedPort.value == door.port }
+
+        var showWeb by mutableStateOf(true)
+        var activeWebView: WebView? = null
+        compose.setContent {
+            QitsTheme {
+                if (showWeb) {
+                    WebAppScreen(
+                        domain = "localhost",
+                        url = "${site.web}/pull-refresh",
+                        navigateRequest = null,
+                        tunnelState = tunnelState,
+                        webProxy = webProxy,
+                        webSession = null,
+                        visible = true,
+                        onUrlChanged = {},
+                        onBackToNative = {},
+                        allowCleartextLocalhost = true,
+                        onWebViewChanged = { activeWebView = it },
+                        activeVoiceAgentId = "agent-refresh-1",
+                    )
+                }
+            }
+        }
+
+        compose.waitUntil(WAIT) { activeWebView != null }
+        compose.waitForIdle()
+        val web = activeWebView!!
+        val refreshLayout = requireNotNull(findSwipeRefreshLayout(web)) {
+            "WebAppScreen must wrap its WebView in a SwipeRefreshLayout"
+        }
+
+        await("pull-refresh page loads") {
+            js(web, "window.T && document.readyState === 'complete' ? 'yes' : ''") == "yes"
+        }
+        await("initial voice hint delivered") {
+            js(web, "window.__qitsNativeVoiceAgentId || ''") == "agent-refresh-1"
+        }
+        val born1 = js(web, "T.born")
+        val hits1 = site.hits.count { it.path == "/pull-refresh" }
+        assertTrue(born1.startsWith("pull-"))
+
+        // 1. Dragging down on a touch-action: none element does not trigger reload.
+        val (dragX, dragY) = elementCenterOnScreen(web, "drag-box")
+        swipeOnScreen(dragX, dragY, dragX, dragY + 420f)
+        Thread.sleep(400)
+        assertEquals("touch-action: none must not trigger pull-to-refresh", born1, js(web, "T.born"))
+        assertEquals(hits1, site.hits.count { it.path == "/pull-refresh" })
+
+        // 2. Dragging down inside a scrolled inner container scrolls it up instead of reloading.
+        js(web, "document.getElementById('inner').scrollTop = 400; 'ok'")
+        await("inner container scrolled to 400") { number(web, "T.innerScroll()") == 400 }
+        val (innerX, innerY) = elementCenterOnScreen(web, "inner")
+        swipeOnScreen(innerX, innerY, innerX, innerY + 360f)
+        Thread.sleep(400)
+        assertEquals("scrolled inner container must not trigger pull-to-refresh", born1, js(web, "T.born"))
+        assertTrue("inner container should scroll up", number(web, "T.innerScroll()") < 400)
+
+        // 3. Dragging down when the document itself is scrolled scrolls up instead of reloading.
+        js(web, "document.getElementById('inner').scrollTop = 0; window.scrollTo(0, 800); 'ok'")
+        await("document scrolled down") { webScrollY(web) > 0 }
+        val scrolledBefore = webScrollY(web)
+        val (webX, webTop, webWidth, webHeight) = viewRectOnScreen(web)
+        swipeOnScreen(webX + webWidth / 2f, webTop + webHeight * 0.35f, webX + webWidth / 2f, webTop + webHeight * 0.85f)
+        Thread.sleep(400)
+        assertEquals("scrolled document must not trigger pull-to-refresh", born1, js(web, "T.born"))
+        assertTrue("document should scroll up", webScrollY(web) < scrolledBefore)
+
+        // 4. Horizontal swipe (even with slight downward slant) at top of page does not reload.
+        js(web, "window.scrollTo(0, 0); document.getElementById('inner').scrollTop = 0; 'ok'")
+        await("document and inner back at top") { webScrollY(web) == 0 && number(web, "T.innerScroll()") == 0 }
+        val spacerY = elementTopOnScreen(web, "spacer") + 80f
+        swipeOnScreen(webX + webWidth * 0.15f, spacerY, webX + webWidth * 0.85f, spacerY + 30f)
+        Thread.sleep(400)
+        assertEquals("horizontal swipe must not trigger pull-to-refresh", born1, js(web, "T.born"))
+        assertEquals(hits1, site.hits.count { it.path == "/pull-refresh" })
+
+        // 5. Pulling down at the top of the page reloads, clears the spinner, keeps proxy & hardening.
+        swipeOnScreen(webX + webWidth / 2f, spacerY, webX + webWidth / 2f, minOf(spacerY + 500f, webTop + webHeight - 20f))
+        await("pull-to-refresh reloads page") {
+            js(web, "window.T && document.readyState === 'complete' ? T.born : ''").let { it.startsWith("pull-") && it != born1 }
+        }
+        await("refresh indicator stops after reload finishes") { !isRefreshing(refreshLayout) }
+        assertTrue("reload must issue a new HTTP request", site.hits.count { it.path == "/pull-refresh" } > hits1)
+        assertEquals("zero direct hits across pull-to-refresh", 0, site.direct())
+        await("voice hint re-injected after pull-to-refresh") {
+            js(web, "window.__qitsNativeVoiceAgentId || ''") == "agent-refresh-1"
+        }
+        main {
+            assertFalse(web.settings.allowFileAccess)
+            assertFalse(web.settings.allowContentAccess)
+            assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, web.settings.mixedContentMode)
+            assertFalse(web.settings.javaScriptCanOpenWindowsAutomatically)
+            assertFalse(web.settings.supportMultipleWindows())
+            assertTrue(web.settings.mediaPlaybackRequiresUserGesture)
+        }
+
+        // 6. Tunnel going down disables pull-to-refresh and clears any spinner state.
+        tunnelState.value = TunnelController.State.Stopped
+        door.close()
+        await("pull-to-refresh disabled while tunnel is down") { !isRefreshEnabled(refreshLayout) }
+        assertFalse(isRefreshing(refreshLayout))
+
+        compose.runOnUiThread { showWeb = false }
+        compose.waitForIdle()
+    }
+
+    private fun findSwipeRefreshLayout(web: WebView): SwipeRefreshLayout? {
+        var found: SwipeRefreshLayout? = null
+        main {
+            var cur = web.parent
+            while (cur != null) {
+                if (cur is SwipeRefreshLayout) {
+                    found = cur
+                    break
+                }
+                cur = cur.parent
+            }
+        }
+        return found
+    }
+
+    private fun webScrollY(web: WebView): Int {
+        var value = 0
+        main { value = web.scrollY }
+        return value
+    }
+
+    private fun isRefreshing(layout: SwipeRefreshLayout): Boolean {
+        var value = false
+        main { value = layout.isRefreshing }
+        return value
+    }
+
+    private fun isRefreshEnabled(layout: SwipeRefreshLayout): Boolean {
+        var value = false
+        main { value = layout.isEnabled }
+        return value
+    }
+
+    private data class ScreenRect(val x: Float, val y: Float, val width: Float, val height: Float)
+
+    private fun viewRectOnScreen(web: WebView): ScreenRect {
+        lateinit var rect: ScreenRect
+        main {
+            val loc = IntArray(2)
+            web.getLocationOnScreen(loc)
+            rect = ScreenRect(loc[0].toFloat(), loc[1].toFloat(), web.width.toFloat(), web.height.toFloat())
+        }
+        return rect
+    }
+
+    private fun elementCenterOnScreen(web: WebView, id: String): Pair<Float, Float> {
+        val parts = js(web, "T.rectOf('$id')").split(",").map { it.toFloat() }
+        val dpr = js(web, "String(window.devicePixelRatio || 1)").toFloat()
+        val rect = viewRectOnScreen(web)
+        return (rect.x + (parts[0] + parts[2] / 2f) * dpr) to (rect.y + (parts[1] + parts[3] / 2f) * dpr)
+    }
+
+    private fun elementTopOnScreen(web: WebView, id: String): Float {
+        val parts = js(web, "T.rectOf('$id')").split(",").map { it.toFloat() }
+        val dpr = js(web, "String(window.devicePixelRatio || 1)").toFloat()
+        val rect = viewRectOnScreen(web)
+        return rect.y + parts[1] * dpr
+    }
+
+    private fun swipeOnScreen(startX: Float, startY: Float, endX: Float, endY: Float, steps: Int = 20) {
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, startX, startY, 0)
+        instrumentation.sendPointerSync(down)
+        down.recycle()
+        // Brief pause after ACTION_DOWN so the async inner-scroll / touch-action probe completes
+        // before crossing touch slop, matching normal human touch timing.
+        SystemClock.sleep(50)
+        for (i in 1..steps) {
+            val fraction = i.toFloat() / steps
+            val x = startX + (endX - startX) * fraction
+            val y = startY + (endY - startY) * fraction
+            val eventTime = SystemClock.uptimeMillis()
+            val move = MotionEvent.obtain(downTime, eventTime, MotionEvent.ACTION_MOVE, x, y, 0)
+            instrumentation.sendPointerSync(move)
+            move.recycle()
+            SystemClock.sleep(15)
+        }
+        val up = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, endX, endY, 0)
+        instrumentation.sendPointerSync(up)
+        up.recycle()
     }
 
     private class RecordingPermissionRequest(

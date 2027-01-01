@@ -9,6 +9,7 @@ import java.net.Socket
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
@@ -25,6 +26,8 @@ class WebAppTestSite : AutoCloseable {
     /** Service worker version returned by `/sw.js`. */
     @Volatile
     var version = "1"
+
+    private val pullRefreshLoads = AtomicInteger(0)
 
     inner class Door(private val name: String, on: Int = 0) : AutoCloseable {
         private val server = ServerSocket(on, 50, LOOPBACK)
@@ -108,6 +111,11 @@ class WebAppTestSite : AutoCloseable {
                 "/sw.js" -> socket.answer("200 OK", worker(version), "Content-Type: text/javascript")
                 "/" -> socket.answer("200 OK", PAGE.replace("PORT", "$port"), "Content-Type: text/html")
                 "/empty" -> socket.answer("200 OK", "<!doctype html><script>window.T={a:{}}</script>", "Content-Type: text/html")
+                "/pull-refresh" -> socket.answer(
+                    "200 OK",
+                    PULL_REFRESH_PAGE.replace("BORN", "pull-${pullRefreshLoads.incrementAndGet()}"),
+                    "Content-Type: text/html",
+                )
                 "/from-sw" -> socket.answer("200 OK", "no-worker")
                 else -> socket.answer("200 OK", "net")
             }
@@ -245,6 +253,32 @@ class WebAppTestSite : AutoCloseable {
             socket();
             connectLost();
             navigator.serviceWorker.register('/sw.js', {updateViaCache: 'none'});
+            </script>
+        """.trimIndent()
+
+        private val PULL_REFRESH_PAGE = """
+            <!doctype html>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>
+              html, body { margin: 0; padding: 0; }
+              #drag-box { height: 80px; background: #ccc; touch-action: none; }
+              #inner { height: 160px; overflow-y: auto; background: #eee; }
+              #inner-content { height: 1200px; }
+              #spacer { height: 2400px; background: #fafafa; }
+            </style>
+            <div id="drag-box">drag</div>
+            <div id="inner"><div id="inner-content">inner</div></div>
+            <div id="spacer">tall page</div>
+            <script>
+              window.T = {
+                a: {},
+                born: 'BORN',
+                innerScroll: () => document.getElementById('inner').scrollTop,
+                rectOf: (id) => {
+                  const r = document.getElementById(id).getBoundingClientRect();
+                  return [r.left, r.top, r.width, r.height].join(',');
+                },
+              };
             </script>
         """.trimIndent()
     }
