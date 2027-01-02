@@ -23,6 +23,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +45,30 @@ import androidx.compose.ui.unit.dp
 import eu.wohlben.qits.landing.R
 
 private const val MAX_INLINE_VERSIONS = 3
+
+/**
+ * Synchronizes [PitchOverlayHandle.state] (and optional [forceSuppress]) into [overlayStore]
+ * inside its own leaf recomposition scope so overlay bitmap updates redraw targeted
+ * [Modifier.qitsPitchTarget] nodes without recomposing the caller's surrounding tree (qits-6184).
+ */
+@Composable
+fun SyncPitchOverlayStore(
+    pitchOverlay: PitchOverlayHandle?,
+    overlayStore: PitchOverlayStore,
+    forceSuppress: Boolean = false,
+) {
+    if (pitchOverlay == null) {
+        SideEffect { overlayStore.clear() }
+        return
+    }
+    // Read `.value` eagerly during this leaf composition (never via a Kotlin `by` delegate
+    // deferred into the SideEffect lambda) so every state emission invalidates this scope and
+    // triggers SideEffect to synchronize overlayStore.
+    val currentState = pitchOverlay.state.collectAsState().value
+    SideEffect {
+        overlayStore.syncFrom(currentState, forceSuppress = forceSuppress)
+    }
+}
 
 /**
  * Compact floating preview pill displayed while an agent-pitched PNG overlay is active (qits-6184).

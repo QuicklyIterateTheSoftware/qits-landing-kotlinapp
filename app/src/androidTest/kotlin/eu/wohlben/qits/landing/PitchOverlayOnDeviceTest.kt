@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -43,17 +42,20 @@ import eu.wohlben.qits.landing.api.ApiResult
 import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.EnrollState
+import eu.wohlben.qits.landing.panes.Loaded
 import eu.wohlben.qits.landing.pitch.AgentImagePitch
 import eu.wohlben.qits.landing.pitch.AgentImageRecord
 import eu.wohlben.qits.landing.pitch.AgentPitchFetcher
 import eu.wohlben.qits.landing.pitch.LocalPitchOverlayStore
 import eu.wohlben.qits.landing.pitch.LocalPitchScreen
 import eu.wohlben.qits.landing.pitch.LocalPitchTargetRegistry
+import eu.wohlben.qits.landing.pitch.PitchCaptureHost
 import eu.wohlben.qits.landing.pitch.PitchOverlayController
 import eu.wohlben.qits.landing.pitch.PitchOverlayStore
 import eu.wohlben.qits.landing.pitch.PitchPreviewPill
 import eu.wohlben.qits.landing.pitch.PitchTargetRegistry
 import eu.wohlben.qits.landing.pitch.PitchViewMode
+import eu.wohlben.qits.landing.pitch.SyncPitchOverlayStore
 import eu.wohlben.qits.landing.pitch.TargetPitchOverlay
 import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.tunnel.TunnelController
@@ -263,8 +265,11 @@ class PitchOverlayOnDeviceTest {
             val overlayStore = PitchOverlayStore()
             compose.setContent {
                 QitsTheme {
+                    SyncPitchOverlayStore(
+                        pitchOverlay = controller,
+                        overlayStore = overlayStore,
+                    )
                     val overlayState by controller.state.collectAsState()
-                    SideEffect { overlayStore.syncFrom(overlayState) }
 
                     CompositionLocalProvider(
                         LocalPitchTargetRegistry provides registry,
@@ -326,9 +331,10 @@ class PitchOverlayOnDeviceTest {
             compose.onNodeWithTag("pitch_pill_version_1").assertIsDisplayed().performClick()
             compose.waitUntilAtLeastOneExists(hasText("Tighter spacing"), WAIT)
             compose.waitUntil(WAIT) {
-                controller.state.value.overlaysByTargetId["demo.banner"]?.let {
-                    it.mode == PitchViewMode.Pitch(1) && it.activeBitmap != null
-                } == true && overlayStore.activeBitmap("demo.banner") != null
+                val expected = controller.state.value.overlaysByTargetId["demo.banner"]?.let {
+                    if (it.mode == PitchViewMode.Pitch(1)) it.activeBitmap else null
+                }
+                expected != null && overlayStore.activeBitmap("demo.banner") === expected
             }
             compose.waitForIdle()
             compose.onNodeWithTag("pitch_pill_version_1").assertIsSelected()
@@ -338,7 +344,12 @@ class PitchOverlayOnDeviceTest {
             // Switch back to Pitch v2 -> instant cached Green PNG.
             compose.onNodeWithTag("pitch_pill_version_2").performClick()
             compose.waitUntilAtLeastOneExists(hasText("Higher contrast"), WAIT)
-            compose.waitUntil(WAIT) { overlayStore.activeBitmap("demo.banner") != null }
+            compose.waitUntil(WAIT) {
+                val expected = controller.state.value.overlaysByTargetId["demo.banner"]?.let {
+                    if (it.mode == PitchViewMode.Pitch(2)) it.activeBitmap else null
+                }
+                expected != null && overlayStore.activeBitmap("demo.banner") === expected
+            }
             compose.waitForIdle()
             assertCenterPixelColor("demo_banner", expectRed = false, expectGreen = true, expectBlue = false)
 
@@ -348,6 +359,93 @@ class PitchOverlayOnDeviceTest {
             compose.waitForIdle()
             compose.onNodeWithTag("pitch_preview_pill").assertDoesNotExist()
             assertCenterPixelColor("demo_banner", expectRed = false, expectGreen = false, expectBlue = true)
+        } finally {
+            controllerScope.cancel()
+        }
+    }
+
+    @Test
+    fun pitchCaptureHostSyncsControllerUpdatesIntoOverlayStoreAndDrawsPixels() {
+        val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val greenPng = solidPngBytes(android.graphics.Color.GREEN)
+        val fetcher = object : AgentPitchFetcher {
+            override suspend fun listImages(agentId: String): ApiResult<List<AgentImageRecord>> =
+                ApiResult.Ok(
+                    listOf(
+                        AgentImageRecord(
+                            id = "host-card.png",
+                            pitches = listOf(AgentImagePitch(version = 1, note = "Host pitch")),
+                            latestPitchVersion = 1,
+                        ),
+                    ),
+                )
+
+            override suspend fun fetchPitchImage(agentId: String, imageId: String, version: Int): ApiResult<ByteArray> =
+                ApiResult.Ok(greenPng)
+        }
+        val controller = PitchOverlayController(
+            fetcher = fetcher,
+            scope = controllerScope,
+            pollIntervalMs = 0L,
+        )
+
+        try {
+            val registry = PitchTargetRegistry()
+            var hostOverlayStore: PitchOverlayStore? = null
+            compose.setContent {
+                QitsTheme {
+                    PitchCaptureHost(
+                        currentScreen = "host_demo",
+                        agentsLoaded = Loaded(value = emptyList()),
+                        onRefreshAgents = {},
+                        activeVoiceAgentId = null,
+                        activeTerminalAgentId = null,
+                        submitter = null,
+                        pitchOverlay = controller,
+                        registry = registry,
+                    ) { _, _, _ ->
+                        hostOverlayStore = LocalPitchOverlayStore.current
+                        Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .size(width = 180.dp, height = 96.dp)
+                                    .background(Color(0xFF0000FF))
+                                    .qitsPitchTarget("demo.host_card", label = "Host card")
+                                    .testTag("demo_host_card"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            compose.waitUntil(WAIT) { registry.findTarget("demo.host_card") != null && hostOverlayStore != null }
+            assertCenterPixelColor("demo_host_card", expectRed = false, expectGreen = false, expectBlue = true)
+
+            controller.trackSubmission(
+                agentId = "agent-1",
+                imagePathOrId = "host-card.png",
+                targetId = "demo.host_card",
+                label = "Host card",
+            )
+            compose.waitUntil(WAIT) { hostOverlayStore?.activeBitmap("demo.host_card") != null }
+            compose.waitForIdle()
+            assertCenterPixelColor("demo_host_card", expectRed = false, expectGreen = true, expectBlue = false)
+
+            compose.runOnIdle { controller.showOriginal("demo.host_card") }
+            compose.waitUntil(WAIT) { hostOverlayStore?.activeBitmap("demo.host_card") == null }
+            compose.waitForIdle()
+            assertCenterPixelColor("demo_host_card", expectRed = false, expectGreen = false, expectBlue = true)
+
+            compose.runOnIdle { controller.selectPitchVersion("demo.host_card", 1) }
+            compose.waitUntil(WAIT) { hostOverlayStore?.activeBitmap("demo.host_card") != null }
+            compose.waitForIdle()
+            assertCenterPixelColor("demo_host_card", expectRed = false, expectGreen = true, expectBlue = false)
+
+            compose.runOnIdle { controller.dismiss("demo.host_card") }
+            compose.waitUntil(WAIT) { hostOverlayStore?.activeBitmap("demo.host_card") == null }
+            compose.waitForIdle()
+            assertCenterPixelColor("demo_host_card", expectRed = false, expectGreen = false, expectBlue = true)
         } finally {
             controllerScope.cancel()
         }

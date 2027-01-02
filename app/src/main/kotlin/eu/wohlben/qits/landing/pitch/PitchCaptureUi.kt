@@ -43,8 +43,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -165,13 +163,14 @@ fun PitchCaptureHost(
     var toastMessage by remember { mutableStateOf<String?>(null) }
     var toastIsError by remember { mutableStateOf(false) }
 
-    val overlayState by (pitchOverlay?.state?.collectAsState() ?: remember { mutableStateOf(PitchOverlayState()) })
     val overlayStore = remember { PitchOverlayStore() }
-    SideEffect {
-        // Temporarily suppress superimposed pitch bitmaps during the 2-frame PixelCopy window so
-        // captures always record the underlying native Compose UI cleanly.
-        overlayStore.syncFrom(overlayState, forceSuppress = pendingRequest != null)
-    }
+    // Temporarily suppress superimposed pitch bitmaps during the 2-frame PixelCopy window so
+    // captures always record the underlying native Compose UI cleanly.
+    SyncPitchOverlayStore(
+        pitchOverlay = pitchOverlay,
+        overlayStore = overlayStore,
+        forceSuppress = pendingRequest != null,
+    )
 
     val startCapture: () -> Unit = {
         if (submitter != null) {
