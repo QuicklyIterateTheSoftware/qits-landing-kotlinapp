@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import eu.wohlben.qits.integrations.android.pitch.qitsPitchTarget
 import eu.wohlben.qits.integrations.android.update.UpdateState
 import eu.wohlben.qits.integrations.android.update.UpdatedInfo
 import eu.wohlben.qits.landing.AppInfo
@@ -37,7 +38,6 @@ import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.EnrollState
-import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.update.ReleaseNotesResult
 import eu.wohlben.qits.landing.update.ReleaseVersionsResult

@@ -1,7 +1,8 @@
 package eu.wohlben.qits.landing.panes
 
-import eu.wohlben.qits.landing.agents.AgentSummary
-import eu.wohlben.qits.landing.agents.AgentsClient
+import eu.wohlben.qits.integrations.android.agents.AgentSummary
+import eu.wohlben.qits.integrations.android.agents.AgentsClient
+import eu.wohlben.qits.integrations.android.api.ApiResult as IntegrationApiResult
 import eu.wohlben.qits.landing.api.ApiResult
 import eu.wohlben.qits.landing.api.map
 import eu.wohlben.qits.landing.releases.ReleaseChanges
@@ -78,7 +79,7 @@ class Panes(
     private val itemLoader = Loader<String, WorkDetail>(scope, ::readItem)
     private val requestsLoader = Loader<String, List<ReleaseRequest>>(scope) { releases.open(it) }
     private val requestLoader = Loader<RequestKey, RequestDetail>(scope, ::readRequest)
-    private val agentsLoader = Loader<Unit, List<AgentSummary>>(scope) { agentsClient.active() }
+    private val agentsLoader = Loader<Unit, List<AgentSummary>>(scope) { agentsClient.active().toLandingResult() }
 
     val projects: StateFlow<Loaded<List<Project>>> = projectLoader.state
 
@@ -223,4 +224,11 @@ private inline fun <T, R> ApiResult<T>.then(next: (T) -> ApiResult<R>): ApiResul
     is ApiResult.Refused -> this
     is ApiResult.Failed -> this
     ApiResult.SignedOut -> ApiResult.SignedOut
+}
+
+private fun <T> IntegrationApiResult<T>.toLandingResult(): ApiResult<T> = when (this) {
+    is IntegrationApiResult.Ok -> ApiResult.Ok(value)
+    is IntegrationApiResult.Refused -> ApiResult.Refused(code, message)
+    is IntegrationApiResult.Failed -> ApiResult.Failed(reason)
+    IntegrationApiResult.SignedOut -> ApiResult.SignedOut
 }

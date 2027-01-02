@@ -1,7 +1,7 @@
 package eu.wohlben.qits.landing.terminal
 
-import eu.wohlben.qits.landing.voice.OkHttpVoiceTerminalControl
-import eu.wohlben.qits.landing.voice.voiceWebSocketClient
+import eu.wohlben.qits.integrations.android.voice.OkHttpVoiceTerminalControl
+import eu.wohlben.qits.integrations.android.voice.voiceWebSocketClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

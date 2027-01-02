@@ -46,8 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import eu.wohlben.qits.integrations.android.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.R
-import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.terminal.AnsiColors
 import eu.wohlben.qits.landing.terminal.TerminalConnectionStatus
 import eu.wohlben.qits.landing.terminal.TerminalLine

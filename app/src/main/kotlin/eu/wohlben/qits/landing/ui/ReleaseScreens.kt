@@ -25,12 +25,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import eu.wohlben.qits.integrations.android.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.RequestDetail
 import eu.wohlben.qits.landing.panes.RequestKey
 import eu.wohlben.qits.landing.panes.WriteState
-import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.releases.ReleaseRequest
 
 /** The project's open release requests; those that wait for an approval come first and stand out. */

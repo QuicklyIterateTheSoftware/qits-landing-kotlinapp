@@ -341,12 +341,13 @@ class WebSecurityTest {
             permissions,
         )
 
+        // VoiceLiveService is auto-merged from qits-integrations-android; the app manifest must not
+        // declare a duplicate local service entry.
         val services = manifest.getElementsByTagName("service")
-        val voiceService = (0 until services.length)
+        val localVoiceServices = (0 until services.length)
             .map { services.item(it) as Element }
-            .single { it.getAttribute("android:name") == ".voice.VoiceLiveService" }
-        assertEquals("false", voiceService.getAttribute("android:exported"))
-        assertEquals("microphone", voiceService.getAttribute("android:foregroundServiceType"))
+            .filter { it.getAttribute("android:name").endsWith("VoiceLiveService") }
+        assertTrue(localVoiceServices.isEmpty())
     }
 
     @Test

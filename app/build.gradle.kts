@@ -81,7 +81,7 @@ dependencies {
     // The tunnel core: a gomobile .aar whose pom says <packaging>aar</packaging> and carries no
     // Gradle module metadata, so the artifact type is named.
     implementation(variantOf(libs.qits.network.access.tunnel) { artifactType("aar") })
-    // Shared Android update library (segmented downloader, checker, installer, updated notice).
+    // Shared QITS Android integration library (self-update, agents, Voice Live, pitch capture/overlays, Refiner Work).
     implementation(variantOf(libs.qits.integrations.android) { artifactType("aar") })
 
     testImplementation(platform(libs.junit.bom))

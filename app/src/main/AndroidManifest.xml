@@ -53,10 +53,6 @@
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             tools:remove="android:screenOrientation" />
-        <service
-            android:name=".voice.VoiceLiveService"
-            android:exported="false"
-            android:foregroundServiceType="microphone" />
     </application>
 
 </manifest>

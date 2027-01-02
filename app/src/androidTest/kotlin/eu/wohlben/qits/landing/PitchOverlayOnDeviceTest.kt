@@ -37,27 +37,27 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import eu.wohlben.qits.integrations.android.api.ApiResult
+import eu.wohlben.qits.integrations.android.pitch.AgentImagePitch
+import eu.wohlben.qits.integrations.android.pitch.AgentImageRecord
+import eu.wohlben.qits.integrations.android.pitch.AgentPitchFetcher
+import eu.wohlben.qits.integrations.android.pitch.LocalPitchOverlayStore
+import eu.wohlben.qits.integrations.android.pitch.LocalPitchScreen
+import eu.wohlben.qits.integrations.android.pitch.LocalPitchTargetRegistry
+import eu.wohlben.qits.integrations.android.pitch.PitchAgentsState
+import eu.wohlben.qits.integrations.android.pitch.PitchCaptureHost
+import eu.wohlben.qits.integrations.android.pitch.PitchOverlayController
+import eu.wohlben.qits.integrations.android.pitch.PitchOverlayStore
+import eu.wohlben.qits.integrations.android.pitch.PitchPreviewPill
+import eu.wohlben.qits.integrations.android.pitch.PitchTargetRegistry
+import eu.wohlben.qits.integrations.android.pitch.PitchViewMode
+import eu.wohlben.qits.integrations.android.pitch.SyncPitchOverlayStore
+import eu.wohlben.qits.integrations.android.pitch.TargetPitchOverlay
+import eu.wohlben.qits.integrations.android.pitch.qitsPitchTarget
 import eu.wohlben.qits.integrations.android.update.UpdateState
-import eu.wohlben.qits.landing.api.ApiResult
 import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.EnrollState
-import eu.wohlben.qits.landing.panes.Loaded
-import eu.wohlben.qits.landing.pitch.AgentImagePitch
-import eu.wohlben.qits.landing.pitch.AgentImageRecord
-import eu.wohlben.qits.landing.pitch.AgentPitchFetcher
-import eu.wohlben.qits.landing.pitch.LocalPitchOverlayStore
-import eu.wohlben.qits.landing.pitch.LocalPitchScreen
-import eu.wohlben.qits.landing.pitch.LocalPitchTargetRegistry
-import eu.wohlben.qits.landing.pitch.PitchCaptureHost
-import eu.wohlben.qits.landing.pitch.PitchOverlayController
-import eu.wohlben.qits.landing.pitch.PitchOverlayStore
-import eu.wohlben.qits.landing.pitch.PitchPreviewPill
-import eu.wohlben.qits.landing.pitch.PitchTargetRegistry
-import eu.wohlben.qits.landing.pitch.PitchViewMode
-import eu.wohlben.qits.landing.pitch.SyncPitchOverlayStore
-import eu.wohlben.qits.landing.pitch.TargetPitchOverlay
-import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.ui.HomeScreen
 import eu.wohlben.qits.landing.ui.PanesScreen
@@ -396,7 +396,7 @@ class PitchOverlayOnDeviceTest {
                 QitsTheme {
                     PitchCaptureHost(
                         currentScreen = "host_demo",
-                        agentsLoaded = Loaded(value = emptyList()),
+                        agentsState = PitchAgentsState(agents = emptyList()),
                         onRefreshAgents = {},
                         activeVoiceAgentId = null,
                         activeTerminalAgentId = null,
@@ -550,6 +550,7 @@ class PitchOverlayOnDeviceTest {
                     updateWaiting = false,
                     agentImages = estate.agentImages,
                     pitchOverlay = estate.pitchOverlay,
+                    refinerWork = estate.refinerWork,
                     pitchRegistry = registry,
                     requireMicrophonePermission = false,
                 ) { openInWeb ->
@@ -591,8 +592,9 @@ class PitchOverlayOnDeviceTest {
         compose.waitUntil(WAIT) { estate.pitchOverlay.state.value.activeBitmapFor("work.filter_chips") != null }
         compose.waitForIdle()
 
-        // Both capture FAB and preview pill are visible without colliding.
+        // Integration dock buttons and preview pill are visible without colliding.
         compose.onNodeWithTag("pitch_capture_fab").assertIsDisplayed()
+        compose.onNodeWithTag("refiner_work_fab").assertIsDisplayed()
         compose.onNodeWithTag("pitch_preview_pill").assertIsDisplayed()
         compose.onNodeWithText("Rounded chips v2").assertIsDisplayed()
         assertEquals(1, estate.count("GET /workspaces/agent/$agentId/images/$imageId/pitches/2/image"))

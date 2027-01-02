@@ -1,8 +1,8 @@
 package eu.wohlben.qits.landing.web
 
-import eu.wohlben.qits.landing.agents.AgentSummary
-import eu.wohlben.qits.landing.voice.VoiceAgentRef
-import eu.wohlben.qits.landing.voice.VoiceLiveState
+import eu.wohlben.qits.integrations.android.agents.AgentSummary
+import eu.wohlben.qits.integrations.android.voice.VoiceAgentRef
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveState
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.boolean
@@ -93,7 +93,7 @@ class WebVoiceBridgeTest {
     }
 
     @Test
-    fun `encodes idle, connecting, live, and error voice states symmetrically`() {
+    fun `encodes idle, connecting, reconnecting, live, and error voice states symmetrically`() {
         val idle = Json.parseToJsonElement(WebVoiceBridge.encodeState(VoiceLiveState.Idle)).jsonObject
         assertEquals("state", idle["type"]?.jsonPrimitive?.content)
         assertEquals("idle", idle["state"]?.jsonPrimitive?.content)
@@ -111,6 +111,17 @@ class WebVoiceBridgeTest {
         assertEquals("Refiner", connecting["agentLabel"]?.jsonPrimitive?.content)
         assertEquals("CLAUDE", connecting["harness"]?.jsonPrimitive?.content)
         assertFalse(connecting["muted"]!!.jsonPrimitive.boolean)
+
+        val reconnecting = Json.parseToJsonElement(
+            WebVoiceBridge.encodeState(VoiceLiveState.Reconnecting(agent, attempt = 2, maxAttempts = 6, muted = true)),
+        ).jsonObject
+        assertEquals("reconnecting", reconnecting["state"]?.jsonPrimitive?.content)
+        assertEquals("a1", reconnecting["agentId"]?.jsonPrimitive?.content)
+        assertEquals("Refiner", reconnecting["agentLabel"]?.jsonPrimitive?.content)
+        assertEquals("CLAUDE", reconnecting["harness"]?.jsonPrimitive?.content)
+        assertTrue(reconnecting["muted"]!!.jsonPrimitive.boolean)
+        assertEquals(JsonNull, reconnecting["error"])
+        assertEquals(JsonNull, reconnecting["hint"])
 
         val live = Json.parseToJsonElement(
             WebVoiceBridge.encodeState(VoiceLiveState.Live(agent, muted = true, hint = "Waiting for Claude audio…")),

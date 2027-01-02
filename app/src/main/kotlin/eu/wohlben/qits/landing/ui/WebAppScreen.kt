@@ -60,8 +60,8 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.tunnel.TunnelController
-import eu.wohlben.qits.landing.voice.VoiceAgentRef
-import eu.wohlben.qits.landing.voice.VoiceLiveState
+import eu.wohlben.qits.integrations.android.voice.VoiceAgentRef
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveState
 import eu.wohlben.qits.landing.web.HardenedWebChromeClient
 import eu.wohlben.qits.landing.web.NavigationAction
 import eu.wohlben.qits.landing.web.WebAddress

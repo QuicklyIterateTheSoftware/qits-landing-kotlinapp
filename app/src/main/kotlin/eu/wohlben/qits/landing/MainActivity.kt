@@ -1,25 +1,18 @@
 package eu.wohlben.qits.landing
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import eu.wohlben.qits.integrations.android.update.UpdateState
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveWindowEffect
 import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.DeviceName
@@ -27,9 +20,10 @@ import eu.wohlben.qits.landing.enroll.EnrollState
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.ui.HomeScreen
 import eu.wohlben.qits.landing.ui.PanesScreen
-import eu.wohlben.qits.landing.ui.SignInScreen
 import eu.wohlben.qits.landing.ui.QitsTheme
-import eu.wohlben.qits.integrations.android.update.UpdateState
+import eu.wohlben.qits.landing.ui.SignInScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,27 +46,9 @@ fun QitsUi(app: QitsApp) {
     val session by app.session.state.collectAsState()
     val signIn by app.signIn.state.collectAsState()
     val voiceState by app.voice.state.collectAsState()
-    val activity = LocalContext.current.findActivity()
     // Keep hardware Vol+/Vol- routed to Voice Live playback and keep the screen awake strictly
-    // while Voice Live is active across all tabs, restoring defaults on stop or disposal.
-    DisposableEffect(activity, voiceState.isActive) {
-        if (activity != null) {
-            VoiceActivityWindowPolicy.apply(
-                active = voiceState.isActive,
-                setVolumeControlStream = { activity.volumeControlStream = it },
-                addWindowFlags = { activity.window?.addFlags(it) },
-                clearWindowFlags = { activity.window?.clearFlags(it) },
-            )
-        }
-        onDispose {
-            if (activity != null) {
-                VoiceActivityWindowPolicy.clear(
-                    setVolumeControlStream = { activity.volumeControlStream = it },
-                    clearWindowFlags = { activity.window?.clearFlags(it) },
-                )
-            }
-        }
-    }
+    // while Voice Live is active (including short auto-reconnects), restoring defaults on stop.
+    VoiceLiveWindowEffect(voiceState)
     // Back from the "install unknown apps" setting: try the accepted update again.
     val allowInstalls = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         app.selfUpdate.accept()
@@ -149,48 +125,10 @@ fun QitsUi(app: QitsApp) {
             terminal = app.terminal,
             agentImages = app.agentImages,
             pitchOverlay = app.pitchOverlay,
+            refinerWork = app.refinerWork,
             phone = home,
         )
     } else {
         home(null)
-    }
-}
-
-private fun Context.findActivity(): Activity? {
-    var current: Context? = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return null
-}
-
-/**
- * Pure-Kotlin policy applying and clearing per-Activity Voice Live window/audio flags so hardware
- * volume keys follow the call stream and the screen stays awake strictly while a call is active
- * (qits-6182).
- */
-internal object VoiceActivityWindowPolicy {
-    fun apply(
-        active: Boolean,
-        setVolumeControlStream: (Int) -> Unit,
-        addWindowFlags: (Int) -> Unit,
-        clearWindowFlags: (Int) -> Unit,
-    ) {
-        if (active) {
-            setVolumeControlStream(AudioManager.STREAM_VOICE_CALL)
-            addWindowFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE)
-            clearWindowFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-    }
-
-    fun clear(
-        setVolumeControlStream: (Int) -> Unit,
-        clearWindowFlags: (Int) -> Unit,
-    ) {
-        setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE)
-        clearWindowFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 }

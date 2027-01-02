@@ -1,8 +1,8 @@
 package eu.wohlben.qits.landing.web
 
-import eu.wohlben.qits.landing.agents.AgentSummary
-import eu.wohlben.qits.landing.voice.VoiceAgentRef
-import eu.wohlben.qits.landing.voice.VoiceLiveState
+import eu.wohlben.qits.integrations.android.agents.AgentSummary
+import eu.wohlben.qits.integrations.android.voice.VoiceAgentRef
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveState
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -143,6 +143,17 @@ class WebVoiceBridge(
                     put("hint", JsonNull)
                 }
 
+                is VoiceLiveState.Reconnecting -> buildJsonObject {
+                    put("type", "state")
+                    put("state", "reconnecting")
+                    put("agentId", state.agent.agentId)
+                    put("agentLabel", state.agent.title)
+                    put("harness", state.agent.harness)
+                    put("muted", state.muted)
+                    put("error", JsonNull)
+                    put("hint", JsonNull)
+                }
+
                 is VoiceLiveState.Live -> buildJsonObject {
                     put("type", "state")
                     put("state", "live")
@@ -151,16 +162,18 @@ class WebVoiceBridge(
                     put("harness", state.agent.harness)
                     put("muted", state.muted)
                     put("error", JsonNull)
-                    if (state.hint != null) put("hint", state.hint) else put("hint", JsonNull)
+                    val hint = state.hint
+                    if (hint != null) put("hint", hint) else put("hint", JsonNull)
                 }
 
                 is VoiceLiveState.Error -> buildJsonObject {
                     put("type", "state")
                     put("state", "error")
-                    if (state.agent != null) {
-                        put("agentId", state.agent.agentId)
-                        put("agentLabel", state.agent.title)
-                        put("harness", state.agent.harness)
+                    val agent = state.agent
+                    if (agent != null) {
+                        put("agentId", agent.agentId)
+                        put("agentLabel", agent.title)
+                        put("harness", agent.harness)
                     } else {
                         put("agentId", JsonNull)
                         put("agentLabel", JsonNull)

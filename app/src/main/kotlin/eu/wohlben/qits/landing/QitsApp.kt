@@ -1,10 +1,13 @@
 package eu.wohlben.qits.landing
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.util.Log
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.ProcessLifecycleOwner
+import eu.wohlben.qits.integrations.android.agents.AgentsClient
+import eu.wohlben.qits.integrations.android.pitch.AgentImageClient
+import eu.wohlben.qits.integrations.android.pitch.PitchOverlayController
 import eu.wohlben.qits.integrations.android.update.ApkStore
 import eu.wohlben.qits.integrations.android.update.SegmentedApkDownloader
 import eu.wohlben.qits.integrations.android.update.SelfUpdate
@@ -14,7 +17,12 @@ import eu.wohlben.qits.integrations.android.update.SystemApkInstaller
 import eu.wohlben.qits.integrations.android.update.UpdateAuthenticationException
 import eu.wohlben.qits.integrations.android.update.UpdateChecker
 import eu.wohlben.qits.integrations.android.update.UpdatedNotice
-import eu.wohlben.qits.landing.agents.AgentsClient
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveController
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveHandle
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveHost
+import eu.wohlben.qits.integrations.android.voice.voiceWebSocketClient
+import eu.wohlben.qits.integrations.android.work.RefinerWorkClient
+import eu.wohlben.qits.integrations.android.work.RefinerWorkController
 import eu.wohlben.qits.landing.api.EstateApi
 import eu.wohlben.qits.landing.auth.AndroidClient
 import eu.wohlben.qits.landing.auth.AuthSession
@@ -33,8 +41,6 @@ import eu.wohlben.qits.landing.enroll.RedeemClient
 import eu.wohlben.qits.landing.enroll.TunnelRefresher
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.StoredPaneChoices
-import eu.wohlben.qits.landing.pitch.AgentImageClient
-import eu.wohlben.qits.landing.pitch.PitchOverlayController
 import eu.wohlben.qits.landing.releases.ReleaseClient
 import eu.wohlben.qits.landing.terminal.OkHttpTerminalStreamSocketFactory
 import eu.wohlben.qits.landing.terminal.TerminalStreamController
@@ -51,13 +57,6 @@ import eu.wohlben.qits.landing.tunnel.whenNetworkIsBack
 import eu.wohlben.qits.landing.tunnel.wifiNetworks
 import eu.wohlben.qits.landing.update.APK_NAME
 import eu.wohlben.qits.landing.update.ReleaseNotesClient
-import eu.wohlben.qits.landing.voice.AndroidVoiceAudioEngine
-import eu.wohlben.qits.landing.voice.OkHttpVoiceAudioSocketFactory
-import eu.wohlben.qits.landing.voice.OkHttpVoiceTerminalControl
-import eu.wohlben.qits.landing.voice.VoiceLiveController
-import eu.wohlben.qits.landing.voice.VoiceLiveHandle
-import eu.wohlben.qits.landing.voice.VoiceLiveService
-import eu.wohlben.qits.landing.voice.voiceWebSocketClient
 import eu.wohlben.qits.landing.web.StoredPendingClear
 import eu.wohlben.qits.landing.web.WebAddress
 import eu.wohlben.qits.landing.web.WebProxy
@@ -78,7 +77,7 @@ import kotlin.time.Duration.Companion.seconds
  * The app's object graph, built once per process. The emulator tests build it once more over a fake
  * estate or a silent edge: the `open` members are what they replace.
  */
-open class QitsApp : Application(), SelfUpdateHost {
+open class QitsApp : Application(), SelfUpdateHost, VoiceLiveHost {
     protected open val info: AppInfo get() = AppInfo.current
 
     /** The estate domain this app targets. */
@@ -175,12 +174,27 @@ open class QitsApp : Application(), SelfUpdateHost {
     lateinit var pitchOverlay: PitchOverlayController
         private set
 
+    /** Coordinates the shared Refiner Work menu and read-only item dialog (qits-6190). */
+    lateinit var refinerWork: RefinerWorkController
+        private set
+
     /** Native Voice Live session coordinator (qits-6084). */
     internal lateinit var voiceController: VoiceLiveController
         private set
 
     /** UI- and service-facing Voice Live handle. */
     open val voice: VoiceLiveHandle get() = voiceController
+
+    override val voiceLive: VoiceLiveHandle get() = voice
+
+    override fun voiceNotificationContentIntent(context: Context): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+
+    override fun onVoiceServiceStartFailed(message: String) {
+        voiceController.onServiceStartFailed(message)
+    }
 
     /** Native read-only streaming terminal coordinator (qits-6085). */
     internal lateinit var terminalController: TerminalStreamController
@@ -234,22 +248,21 @@ open class QitsApp : Application(), SelfUpdateHost {
             log = log,
         )
         authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
+        val isSignedOutError: (Throwable) -> Boolean = { it is NotSignedInException }
         val voiceWsClient = voiceWebSocketClient(authenticated)
         val workspacesBase = AgentsClient.base(info.domain)
-        agentImages = AgentImageClient(authenticated, workspacesBase)
+        agentImages = AgentImageClient(authenticated, workspacesBase, isSignedOutError)
         pitchOverlay = PitchOverlayController(fetcher = agentImages, scope = scope)
-        voiceController = VoiceLiveController(
-            socketFactory = OkHttpVoiceAudioSocketFactory(voiceWsClient, workspacesBase),
-            terminalControl = OkHttpVoiceTerminalControl(voiceWsClient, workspacesBase),
-            audioEngineFactory = { AndroidVoiceAudioEngine(this, log = log) },
+        refinerWork = RefinerWorkController(
+            api = RefinerWorkClient(authenticated, RefinerWorkClient.base(info.domain), isSignedOutError),
+            scope = scope,
+        )
+        voiceController = VoiceLiveController.forAndroid(
+            context = this,
+            authenticatedClient = authenticated,
+            workspacesBaseUrl = workspacesBase,
             scope = scope,
             acquireKeepAlive = tunnel::holdKeepAlive,
-            onStartService = { agent ->
-                ContextCompat.startForegroundService(this, VoiceLiveService.startIntent(this, agent.title))
-            },
-            onStopService = {
-                stopService(Intent(this, VoiceLiveService::class.java))
-            },
             log = log,
         )
         terminalController = TerminalStreamController(
@@ -272,6 +285,7 @@ open class QitsApp : Application(), SelfUpdateHost {
                 voiceController.stopForLifecycle()
                 terminalController.detach()
                 pitchOverlay.clear()
+                refinerWork.clear()
                 signIn.cancel()
                 webSession.clear()
                 session.signOut()
@@ -281,6 +295,7 @@ open class QitsApp : Application(), SelfUpdateHost {
                 voiceController.stopForLifecycle()
                 terminalController.detach()
                 pitchOverlay.clear()
+                refinerWork.clear()
                 signIn.cancel()
                 webSession.clear()
                 session.signOut()
@@ -319,7 +334,7 @@ open class QitsApp : Application(), SelfUpdateHost {
         panes = Panes(
             work = WorkClient(EstateApi(authenticated, WorkClient.base(info.domain))),
             releases = ReleaseClient(EstateApi(authenticated, ReleaseClient.base(info.domain))),
-            agentsClient = AgentsClient(EstateApi(authenticated, workspacesBase)),
+            agentsClient = AgentsClient(authenticated, workspacesBase, isSignedOutError),
             scope = scope,
             choice = StoredPaneChoices(getSharedPreferences("panes", MODE_PRIVATE)),
         )
@@ -339,6 +354,7 @@ open class QitsApp : Application(), SelfUpdateHost {
                     voiceController.stopForLifecycle()
                     terminalController.detach()
                     pitchOverlay.clear()
+                    refinerWork.clear()
                     panes.clear()
                     if (wasSignedIn) webSession.clear()
                 }
@@ -353,6 +369,7 @@ open class QitsApp : Application(), SelfUpdateHost {
                     voiceController.stopForLifecycle()
                     terminalController.detach()
                     pitchOverlay.clear()
+                    refinerWork.clear()
                     panes.clear()
                 }
             }

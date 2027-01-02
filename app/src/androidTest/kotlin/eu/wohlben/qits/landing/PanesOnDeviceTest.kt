@@ -55,10 +55,11 @@ import eu.wohlben.qits.landing.ui.HomeScreen
 import eu.wohlben.qits.landing.ui.PanesScreen
 import eu.wohlben.qits.landing.ui.QitsTheme
 import eu.wohlben.qits.integrations.android.update.UpdateState
-import eu.wohlben.qits.landing.voice.VoiceAgentRef
-import eu.wohlben.qits.landing.voice.VoiceLiveHandle
-import eu.wohlben.qits.landing.voice.VoiceLiveService
-import eu.wohlben.qits.landing.voice.VoiceLiveState
+import eu.wohlben.qits.integrations.android.voice.VoiceAgentRef
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveHandle
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveService
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveState
+import eu.wohlben.qits.integrations.android.work.RefinerWorkHandle
 import eu.wohlben.qits.landing.work.WorkFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -106,6 +107,7 @@ class PanesOnDeviceTest {
     private fun showPanes(
         voice: VoiceLiveHandle? = null,
         terminal: TerminalStreamHandle? = null,
+        refinerWork: RefinerWorkHandle? = null,
     ) {
         foreground()
         compose.setContent {
@@ -117,6 +119,7 @@ class PanesOnDeviceTest {
                     updateWaiting = false,
                     voice = voice,
                     terminal = terminal,
+                    refinerWork = refinerWork,
                     requireMicrophonePermission = false,
                 ) { openInWeb -> Home(SessionState.SignedIn, onOpenInWeb = openInWeb) }
             }
@@ -401,14 +404,76 @@ class PanesOnDeviceTest {
         compose.onNodeWithTag("voice_live_bar").assertDoesNotExist()
         compose.onNodeWithTag("agents_nav_voice_badge").assertIsDisplayed()
 
-        // Tapping Agents tab selects Agents normally and restores VoiceLiveBar; Stop ends Voice Live and hides bar + badge.
+        // Tapping Agents tab selects Agents normally and restores VoiceLiveBar; Reconnecting keeps bar & badge active.
         compose.onNode(hasText("Agents") and isSelectable()).performClick()
         compose.onNodeWithTag("voice_live_bar").assertIsDisplayed()
+        compose.runOnIdle {
+            voice.setState(
+                VoiceLiveState.Reconnecting(
+                    agent = voice.startedAgents.last(),
+                    attempt = 2,
+                    maxAttempts = 6,
+                    muted = false,
+                ),
+            )
+        }
+        awaitText("Reconnecting Voice Live… (2/6)")
+        compose.onNodeWithTag("voice_live_bar").assertIsDisplayed()
+        compose.onNodeWithTag("agents_nav_voice_badge").assertIsDisplayed()
         compose.onNode(hasText("Stop") and hasClickAction()).performClick()
         compose.waitUntilDoesNotExist(hasTestTag("voice_live_bar"), WAIT)
         compose.onNodeWithTag("agents_nav_voice_badge").assertDoesNotExist()
         assertEquals(VoiceLiveState.Idle, voice.state.value)
         assertEquals(2, voice.stops)
+    }
+
+    @Test
+    fun refinerWorkDockListsItemsHandlesConflictAndAssignsOrUnassigns() {
+        showPanes(refinerWork = estate.refinerWork)
+        awaitText("An empty range answers 500")
+
+        // Open the Refiner Work menu from the shared integration dock.
+        compose.onNodeWithTag("refiner_work_fab").assertIsDisplayed().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("refiner_work_menu"), WAIT)
+        compose.waitUntilAtLeastOneExists(hasTestTag("refiner_work_item_demo-6"), WAIT)
+        compose.onNodeWithTag("refiner_work_item_demo-7").assertIsDisplayed()
+
+        // Open demo-6 detail dialog: shows read-only fields, Assign to worker-46, and Unassign Refiner.
+        compose.onNodeWithTag("refiner_work_item_demo-6").performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("refiner_work_dialog"), WAIT)
+        awaitText("Keep integration dock controls reachable on phones.")
+        awaitText("Assign to worker-46")
+        compose.onNodeWithTag("refiner_work_assign_button").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithTag("refiner_work_unassign_button").assertIsDisplayed().assertIsEnabled()
+
+        // Simulate a 409 gate refusal on Unassign Refiner -> error shown inline, dialog stays open.
+        estate.overrides["PATCH ${FakeEstate.REFINER_ITEM_6}"] = 409 to """{"message":"Work item is not ready yet."}"""
+        compose.onNodeWithTag("refiner_work_unassign_button").performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("refiner_work_action_error"), WAIT)
+        awaitText("Work item is not ready yet.")
+        compose.onNodeWithTag("refiner_work_dialog").assertIsDisplayed()
+
+        // Clear override and Assign demo-6 to worker-46 -> sends expectedAssignee=refiner, closes dialog, removes item.
+        estate.overrides.remove("PATCH ${FakeEstate.REFINER_ITEM_6}")
+        compose.onNodeWithTag("refiner_work_assign_button").performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("refiner_work_dialog"), WAIT)
+        compose.waitUntilAtLeastOneExists(hasTestTag("refiner_work_toast"), WAIT)
+        awaitText("Assigned demo-6 to worker-46")
+        val assignCall = estate.calls.last { it.method == "PATCH" && it.path == FakeEstate.REFINER_ITEM_6 }
+        assertTrue(assignCall.body.contains(""""assignee":"worker-46""""))
+        assertTrue(assignCall.body.contains(""""expectedAssignee":"refiner""""))
+        compose.onNodeWithTag("refiner_work_item_demo-6").assertDoesNotExist()
+
+        // Open demo-7 and Unassign Refiner -> releases item to Ready for Dev and shows empty list.
+        compose.onNodeWithTag("refiner_work_item_demo-7").assertIsDisplayed().performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("refiner_work_dialog"), WAIT)
+        awaitText("Keep release summaries scannable.")
+        compose.onNodeWithTag("refiner_work_unassign_button").performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("refiner_work_dialog"), WAIT)
+        compose.waitUntilAtLeastOneExists(hasTestTag("refiner_work_empty"), WAIT)
+        val unassignCall = estate.calls.last { it.method == "PATCH" && it.path == FakeEstate.REFINER_ITEM_7 }
+        assertTrue(unassignCall.body.contains(""""assignee":null"""))
+        assertTrue(unassignCall.body.contains(""""expectedAssignee":"refiner""""))
     }
 
     @Test
@@ -664,13 +729,19 @@ class PanesOnDeviceTest {
         }
 
         override fun toggleMute() {
-            val current = _state.value as? VoiceLiveState.Live ?: return
-            _state.value = current.copy(muted = !current.muted)
+            when (val current = _state.value) {
+                is VoiceLiveState.Live -> _state.value = current.copy(muted = !current.muted)
+                is VoiceLiveState.Reconnecting -> _state.value = current.copy(muted = !current.muted)
+                else -> Unit
+            }
         }
 
         override fun setMuted(muted: Boolean) {
-            val current = _state.value as? VoiceLiveState.Live ?: return
-            _state.value = current.copy(muted = muted)
+            when (val current = _state.value) {
+                is VoiceLiveState.Live -> _state.value = current.copy(muted = muted)
+                is VoiceLiveState.Reconnecting -> _state.value = current.copy(muted = muted)
+                else -> Unit
+            }
         }
 
         override fun stop(sendStopCommand: Boolean) {

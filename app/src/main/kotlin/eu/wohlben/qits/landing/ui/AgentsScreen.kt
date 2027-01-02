@@ -25,13 +25,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import eu.wohlben.qits.integrations.android.agents.AgentSummary
+import eu.wohlben.qits.integrations.android.pitch.qitsPitchTarget
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveState
 import eu.wohlben.qits.landing.R
-import eu.wohlben.qits.landing.agents.AgentSummary
 import eu.wohlben.qits.landing.panes.Panes
-import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.terminal.TerminalAgentRef
 import eu.wohlben.qits.landing.terminal.TerminalStreamState
-import eu.wohlben.qits.landing.voice.VoiceLiveState
 
 /**
  * Active agents across all projects with native Voice Live controls (qits-6084) and native
@@ -53,11 +53,7 @@ fun AgentsScreen(
     onReconnectTerminal: () -> Unit = {},
 ) {
     val agents by panes.agents.collectAsState()
-    val activeVoiceAgentId = when (voiceState) {
-        is VoiceLiveState.Connecting -> voiceState.agent.agentId
-        is VoiceLiveState.Live -> voiceState.agent.agentId
-        else -> null
-    }
+    val activeVoiceAgentId = voiceState.activeAgentId
     val terminalOpen = selectedTerminalAgent != null && terminalState != null
 
     Column(modifier = Modifier.fillMaxSize()) {

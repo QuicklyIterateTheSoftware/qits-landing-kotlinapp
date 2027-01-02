@@ -54,29 +54,32 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import eu.wohlben.qits.integrations.android.agents.AgentSummary
+import eu.wohlben.qits.integrations.android.pitch.AgentImageSubmitter
+import eu.wohlben.qits.integrations.android.pitch.LocalPitchScreen
+import eu.wohlben.qits.integrations.android.pitch.PitchAgentsState
+import eu.wohlben.qits.integrations.android.pitch.PitchCaptureHost
+import eu.wohlben.qits.integrations.android.pitch.PitchOverlayHandle
+import eu.wohlben.qits.integrations.android.pitch.PitchOverlayState
+import eu.wohlben.qits.integrations.android.pitch.PitchPreviewPill
+import eu.wohlben.qits.integrations.android.pitch.PitchTargetRegistry
+import eu.wohlben.qits.integrations.android.pitch.PitchViewMode
+import eu.wohlben.qits.integrations.android.pitch.PitchWindowCapturer
+import eu.wohlben.qits.integrations.android.pitch.PixelCopyWindowCapturer
+import eu.wohlben.qits.integrations.android.pitch.qitsPitchTarget
+import eu.wohlben.qits.integrations.android.voice.VoiceAgentRef
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveBar
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveHandle
+import eu.wohlben.qits.integrations.android.voice.VoiceLiveState
+import eu.wohlben.qits.integrations.android.work.QitsIntegrationDock
+import eu.wohlben.qits.integrations.android.work.RefinerWorkHandle
 import eu.wohlben.qits.landing.R
-import eu.wohlben.qits.landing.agents.AgentSummary
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.RequestKey
-import eu.wohlben.qits.landing.pitch.AgentImageSubmitter
-import eu.wohlben.qits.landing.pitch.LocalPitchScreen
-import eu.wohlben.qits.landing.pitch.PitchCaptureButton
-import eu.wohlben.qits.landing.pitch.PitchCaptureHost
-import eu.wohlben.qits.landing.pitch.PitchOverlayHandle
-import eu.wohlben.qits.landing.pitch.PitchOverlayState
-import eu.wohlben.qits.landing.pitch.PitchPreviewPill
-import eu.wohlben.qits.landing.pitch.PitchTargetRegistry
-import eu.wohlben.qits.landing.pitch.PitchViewMode
-import eu.wohlben.qits.landing.pitch.PitchWindowCapturer
-import eu.wohlben.qits.landing.pitch.PixelCopyWindowCapturer
-import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.terminal.TerminalAgentRef
 import eu.wohlben.qits.landing.terminal.TerminalStreamHandle
 import eu.wohlben.qits.landing.terminal.TerminalStreamState
 import eu.wohlben.qits.landing.tunnel.TunnelController
-import eu.wohlben.qits.landing.voice.VoiceAgentRef
-import eu.wohlben.qits.landing.voice.VoiceLiveHandle
-import eu.wohlben.qits.landing.voice.VoiceLiveState
 import eu.wohlben.qits.landing.web.WebAddress
 import eu.wohlben.qits.landing.web.WebProxy
 import eu.wohlben.qits.landing.web.WebSession
@@ -115,6 +118,7 @@ fun PanesScreen(
     terminal: TerminalStreamHandle? = null,
     agentImages: AgentImageSubmitter? = null,
     pitchOverlay: PitchOverlayHandle? = null,
+    refinerWork: RefinerWorkHandle? = null,
     pitchRegistry: PitchTargetRegistry? = null,
     windowCapturer: PitchWindowCapturer = PixelCopyWindowCapturer,
     requireMicrophonePermission: Boolean = true,
@@ -161,6 +165,7 @@ fun PanesScreen(
 
     val activeVoiceAgent: VoiceAgentRef? = when (val vs = voiceState) {
         is VoiceLiveState.Connecting -> vs.agent
+        is VoiceLiveState.Reconnecting -> vs.agent
         is VoiceLiveState.Live -> vs.agent
         else -> null
     }
@@ -290,11 +295,15 @@ fun PanesScreen(
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showBottomBar = !(tab == PaneTab.WEB && imeVisible)
     val showVoiceBar = when (voiceState) {
-        is VoiceLiveState.Connecting, is VoiceLiveState.Live -> tab == PaneTab.AGENTS
+        is VoiceLiveState.Connecting,
+        is VoiceLiveState.Reconnecting,
+        is VoiceLiveState.Live,
+        -> tab == PaneTab.AGENTS
         is VoiceLiveState.Error -> true
         VoiceLiveState.Idle -> false
     }
     val agentsState by panes.agents.collectAsState()
+    val agentsErrorText = agentsState.error?.let { errorText(it) }
     val overlayState by (pitchOverlay?.state?.collectAsState() ?: remember { mutableStateOf(PitchOverlayState()) })
     val effectiveRegistry = pitchRegistry ?: remember { PitchTargetRegistry() }
 
@@ -315,7 +324,11 @@ fun PanesScreen(
 
     PitchCaptureHost(
         currentScreen = currentPitchScreen,
-        agentsLoaded = agentsState,
+        agentsState = PitchAgentsState(
+            agents = agentsState.value,
+            loading = agentsState.loading,
+            error = agentsErrorText,
+        ),
         onRefreshAgents = panes::loadAgents,
         activeVoiceAgentId = activeVoiceAgent?.agentId,
         activeTerminalAgentId = selectedTerminalAgent?.agentId,
@@ -561,19 +574,22 @@ fun PanesScreen(
                             }
                         }
                     }
-                    // Floating native UI element capture control: shown only on native Compose tabs
-                    // (never over WebView so it cannot clash with the web app's own F7 picker).
+                    // Shared floating QITS integration dock (element capture + Refiner Work menu):
+                    // shown only on native Compose tabs (never over WebView so it cannot clash
+                    // with the web app's own picker/dock) and hidden during capture pick/PixelCopy.
                     val showNativeOverlayChrome = tab != PaneTab.WEB && !silent
-                    if (showCaptureButton && showNativeOverlayChrome) {
-                        PitchCaptureButton(
-                            onClick = onStartCapture,
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = 12.dp, bottom = 12.dp),
+                    val currentProjectSlug = project?.slug.orEmpty()
+                    val showRefinerWorkButton = showPitchControls && refinerWork != null && currentProjectSlug.isNotBlank()
+                    if (showNativeOverlayChrome && showPitchControls) {
+                        QitsIntegrationDock(
+                            showCaptureButton = showCaptureButton,
+                            onStartCapture = onStartCapture,
+                            refinerWork = refinerWork,
+                            projectSlug = currentProjectSlug,
                         )
                     }
                     // Floating pitch preview pill (qits-6184): toggles Original <-> Pitch v1/v2...
-                    // or dismisses the active in-place pitch overlay without colliding with the FAB.
+                    // or dismisses the active in-place pitch overlay without colliding with the dock.
                     if (showPitchControls && showNativeOverlayChrome && pitchOverlay != null) {
                         val visibleTargetIds = effectiveRegistry.targets.mapTo(HashSet()) { it.targetId }
                         val activeOverlay = overlayState.activeOverlayFor(visibleTargetIds)
@@ -581,6 +597,12 @@ fun PanesScreen(
                             val activeList = overlayState.activeOverlays
                             val activeIndex = activeList.indexOfFirst { it.targetId == activeOverlay.targetId }
                                 .coerceAtLeast(0)
+                            val dockButtons = (if (showCaptureButton) 1 else 0) + (if (showRefinerWorkButton) 1 else 0)
+                            val pillStartPadding = when (dockButtons) {
+                                2 -> 112.dp
+                                1 -> 64.dp
+                                else -> 12.dp
+                            }
                             PitchPreviewPill(
                                 overlay = activeOverlay,
                                 activeCount = activeList.size,
@@ -610,7 +632,7 @@ fun PanesScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(
-                                        start = if (showCaptureButton) 64.dp else 12.dp,
+                                        start = pillStartPadding,
                                         end = 12.dp,
                                         bottom = 12.dp,
                                     ),
@@ -636,7 +658,12 @@ private fun AgentsVoiceNavBadge(
     onToggleMute: () -> Unit,
 ) {
     val isLive = voiceState is VoiceLiveState.Live
-    val isMuted = (voiceState as? VoiceLiveState.Live)?.muted == true
+    val canToggleMute = isLive || voiceState is VoiceLiveState.Reconnecting
+    val isMuted = when (voiceState) {
+        is VoiceLiveState.Live -> voiceState.muted
+        is VoiceLiveState.Reconnecting -> voiceState.muted
+        else -> false
+    }
     val containerColor = when {
         isMuted -> MaterialTheme.colorScheme.surfaceVariant
         isLive -> MaterialTheme.colorScheme.error
@@ -649,14 +676,14 @@ private fun AgentsVoiceNavBadge(
     }
     val description = when {
         isMuted -> stringResource(R.string.voice_unmute)
-        isLive -> stringResource(R.string.voice_mute)
+        canToggleMute -> stringResource(R.string.voice_mute)
         else -> stringResource(R.string.voice_status_connecting)
     }
     val badgeModifier = Modifier
         .qitsPitchTarget(targetId = "nav.voice_badge", label = "Voice Live badge")
         .testTag("agents_nav_voice_badge")
         .then(
-            if (isLive) {
+            if (canToggleMute) {
                 Modifier.clickable(
                     role = Role.Button,
                     onClickLabel = description,

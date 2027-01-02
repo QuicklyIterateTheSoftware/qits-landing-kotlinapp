@@ -1,17 +1,20 @@
 package eu.wohlben.qits.landing
 
-import eu.wohlben.qits.landing.agents.AgentsClient
+import eu.wohlben.qits.integrations.android.agents.AgentsClient
+import eu.wohlben.qits.integrations.android.pitch.AgentImageClient
+import eu.wohlben.qits.integrations.android.pitch.PitchOverlayController
+import eu.wohlben.qits.integrations.android.work.RefinerWorkClient
+import eu.wohlben.qits.integrations.android.work.RefinerWorkController
 import eu.wohlben.qits.landing.api.EstateApi
 import eu.wohlben.qits.landing.auth.AuthSession
 import eu.wohlben.qits.landing.auth.BearerInterceptor
+import eu.wohlben.qits.landing.auth.NotSignedInException
 import eu.wohlben.qits.landing.auth.SessionStore
 import eu.wohlben.qits.landing.auth.TokenClient
 import eu.wohlben.qits.landing.enroll.FakeKeyWrapper
 import eu.wohlben.qits.landing.enroll.Fixtures
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.PaneChoices
-import eu.wohlben.qits.landing.pitch.AgentImageClient
-import eu.wohlben.qits.landing.pitch.PitchOverlayController
 import eu.wohlben.qits.landing.releases.ReleaseClient
 import eu.wohlben.qits.landing.tunnel.EdgeWatch
 import eu.wohlben.qits.landing.tunnel.FakeTunnelCore
@@ -139,19 +142,27 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         override var slug: String? = storedSlug
         override var workFilter = WorkFilter.IN_PROGRESS
     }
+    private val isSignedOutError: (Throwable) -> Boolean = { it is NotSignedInException }
     val panes = Panes(
         work = WorkClient(EstateApi(authenticated, WorkClient.base(DOMAIN))),
         releases = ReleaseClient(EstateApi(authenticated, ReleaseClient.base(DOMAIN))),
-        agentsClient = AgentsClient(EstateApi(authenticated, AgentsClient.base(DOMAIN))),
+        agentsClient = AgentsClient(authenticated, AgentsClient.base(DOMAIN), isSignedOutError),
         scope = scope,
         choice = choice,
     )
-    val agentImages = AgentImageClient(authenticated, AgentsClient.base(DOMAIN))
+    val agentImages = AgentImageClient(authenticated, AgentsClient.base(DOMAIN), isSignedOutError)
     val pitchOverlay = PitchOverlayController(
         fetcher = agentImages,
         scope = scope,
         pollIntervalMs = 0L,
     )
+    val refinerWork = RefinerWorkController(
+        api = RefinerWorkClient(authenticated, RefinerWorkClient.base(DOMAIN), isSignedOutError),
+        scope = scope,
+    )
+
+    /** Qualified ids currently assigned to `refiner` for the `demo` project in [FakeEstate]. */
+    val refinerWorkIds = CopyOnWriteArrayList(listOf("demo-6", "demo-7"))
 
     /** The phone was removed: the edge dropped its peer, so nothing gets through any more. */
     fun dropPeer() {
@@ -284,8 +295,17 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
             "nodes GET $DEVICE/connection" -> 200 to Fixtures.nodesConnection(domain = DOMAIN)
             "projects GET $PROJECTS" -> 200 to """{"entries":[{"project":{"id":"p-1","name":"Demo","slug":"demo"}},
                 {"project":{"id":"p-2","name":"Other","slug":"other"}}]}"""
-            "projects GET $PROJECTS/demo/work" -> 200 to WORK
+            "projects GET $PROJECTS/demo/work" -> if (call.query?.contains("assignee=refiner") == true) {
+                200 to refinerWorkListJson()
+            } else {
+                200 to WORK
+            }
             "projects GET $PROJECTS/other/work" -> 200 to """{"entities":[]}"""
+            "projects GET $WORKERS" -> 200 to WORKERS_JSON
+            "projects GET $REFINER_ITEM_6" -> 200 to REFINER_TICKET_6
+            "projects GET $REFINER_ITEM_7" -> 200 to REFINER_TICKET_7
+            "projects PATCH $REFINER_ITEM_6" -> handleRefinerPatch("demo-6", call.body)
+            "projects PATCH $REFINER_ITEM_7" -> handleRefinerPatch("demo-7", call.body)
             "workspaces GET $AGENTS" ->
                 if (call.query == "state=ACTIVE") 200 to AGENTS_JSON
                 else 400 to """{"message":"missing state=ACTIVE"}"""
@@ -319,6 +339,33 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         }
     }
 
+    private fun refinerWorkListJson(): String {
+        val entries = refinerWorkIds.mapNotNull { id ->
+            when (id) {
+                "demo-6" -> """{"id":"r6","qualifiedId":"demo-6","title":"Refine mobile dock layout","archetype":"TICKET","ticketType":"FEATURE","status":"REFINING","assignee":"refiner","assigneeType":"AGENT","projectSlug":"demo"}"""
+                "demo-7" -> """{"id":"r7","qualifiedId":"demo-7","title":"Polish release notes copy","archetype":"TICKET","ticketType":"TASK","status":"REFINING","assignee":"refiner","assigneeType":"AGENT","projectSlug":"demo"}"""
+                else -> null
+            }
+        }
+        return """{"entities":[${entries.joinToString(",")}]}"""
+    }
+
+    private fun handleRefinerPatch(qualifiedId: String, body: String): Pair<Int, String> {
+        if (qualifiedId !in refinerWorkIds) {
+            return 409 to """{"message":"$qualifiedId is no longer assigned to refiner."}"""
+        }
+        val assignedToNull = body.contains(""""assignee":null""")
+        val nextAssignee = if (assignedToNull) {
+            null
+        } else {
+            Regex(""""assignee"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.getOrNull(1)
+        }
+        refinerWorkIds.remove(qualifiedId)
+        val status = if (assignedToNull) "READY_FOR_DEV" else "REFINING"
+        val assigneeJson = nextAssignee?.let { "\"$it\"" } ?: "null"
+        return 200 to """{"qualifiedId":"$qualifiedId","status":"$status","assignee":$assigneeJson}"""
+    }
+
     private fun parsePitchImageRoute(path: String): Triple<String, String, String>? {
         if (!path.startsWith("/workspaces/agent/") || !path.endsWith("/image")) return null
         val segments = path.removePrefix("/workspaces/agent/").split('/')
@@ -347,8 +394,11 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         const val FOLD = "1111111111111111111111111111111111111111"
         const val MOVED_FOLD = "2222222222222222222222222222222222222222"
         const val PROJECTS = "/projects/api/projects"
+        const val WORKERS = "/projects/api/workers"
         const val AGENTS = "/workspaces/api/agents"
         const val ITEM = "/projects/api/work/demo-4"
+        const val REFINER_ITEM_6 = "/projects/api/work/demo-6"
+        const val REFINER_ITEM_7 = "/projects/api/work/demo-7"
         const val REQUESTS = "/release/api/projects/demo/release-requests"
         private const val DOORS = "/release/api/repositories/"
         const val REQUEST = "${DOORS}-/release-requests/demo-rr-2"
@@ -370,6 +420,22 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
             "description":null,"impetus":"Ranges without an invoice fail.","assignee":"dev","blocked":false,
             "acceptanceCriteria":["An empty range is an empty file."],
             "needs":[{"qualifiedId":"demo-3","title":"Shared ranges","status":"VERIFIED","currentStatus":"REFINED","met":false}]}"""
+
+        private const val REFINER_TICKET_6 = """{"id":"r6","qualifiedId":"demo-6","title":"Refine mobile dock layout","archetype":"TICKET","ticketType":"FEATURE","status":"REFINING",
+            "assignee":"refiner","assigneeType":"AGENT","projectSlug":"demo",
+            "impetus":"Keep integration dock controls reachable on phones.",
+            "description":"Shared Android dock exposes capture and Refiner Work controls.",
+            "acceptanceCriteria":["Dock lists active refiner items.","Read-only dialog offers Assign and Unassign."]}"""
+
+        private const val REFINER_TICKET_7 = """{"id":"r7","qualifiedId":"demo-7","title":"Polish release notes copy","archetype":"TICKET","ticketType":"TASK","status":"REFINING",
+            "assignee":"refiner","assigneeType":"AGENT","projectSlug":"demo",
+            "impetus":"Keep release summaries scannable.",
+            "description":"Tighten headings and spacing.",
+            "acceptanceCriteria":["Release notes render clearly."]}"""
+
+        const val WORKERS_JSON = """{"workers":[
+            {"id":"w-45","name":"worker-45","state":"WORKING","runState":"RUNNING","createdAt":"2027-01-01T08:00:00Z"},
+            {"id":"w-46","name":"worker-46","state":"WORKING","runState":"RUNNING","createdAt":"2027-01-02T09:00:00Z"}]}"""
 
         const val AGENTS_JSON = """{"agents":[
             {"agentId":"00000000-0000-4000-8000-0000000000a1","workspaceRowId":1,"repositoryName":"demo","repositoryProjectSlug":"demo","entityId":"demo-4","entityTitle":"An empty range answers 500","entityStatus":"VERIFYING","state":"ACTIVE","runState":"RUNNING","harness":"AGY","sessionName":"1/2 demo-4 Fix empty ranges","activity":"IDLE","phase":"READY"},

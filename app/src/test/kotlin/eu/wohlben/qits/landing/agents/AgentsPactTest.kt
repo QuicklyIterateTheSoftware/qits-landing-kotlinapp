@@ -8,8 +8,8 @@ import au.com.dius.pact.consumer.junit5.PactTestFor
 import au.com.dius.pact.core.model.PactSpecVersion
 import au.com.dius.pact.core.model.V4Pact
 import au.com.dius.pact.core.model.annotations.Pact
-import eu.wohlben.qits.landing.api.ApiResult
-import eu.wohlben.qits.landing.api.EstateApi
+import eu.wohlben.qits.integrations.android.agents.AgentsClient
+import eu.wohlben.qits.integrations.android.api.ApiResult
 import eu.wohlben.qits.landing.enroll.CONSUMER
 import eu.wohlben.qits.landing.enroll.referencing
 import kotlinx.coroutines.runBlocking
@@ -35,7 +35,7 @@ class AgentsPactTest {
     }
 
     private fun client(server: MockServer) =
-        AgentsClient(EstateApi(OkHttpClient(), "${server.getUrl()}/".toHttpUrl()))
+        AgentsClient(OkHttpClient(), "${server.getUrl()}/".toHttpUrl())
 
     private fun <T> ok(result: ApiResult<T>): T {
         assertInstanceOf(ApiResult.Ok::class.java, result)

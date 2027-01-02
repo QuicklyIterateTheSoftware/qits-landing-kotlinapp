@@ -32,11 +32,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import eu.wohlben.qits.integrations.android.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.WorkDetail
 import eu.wohlben.qits.landing.panes.WriteState
-import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.work.WorkBoard
 import eu.wohlben.qits.landing.work.WorkComment
 import eu.wohlben.qits.landing.work.WorkFilter
