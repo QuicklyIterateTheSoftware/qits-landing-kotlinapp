@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.agents.AgentSummary
 import eu.wohlben.qits.landing.panes.Panes
+import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.terminal.TerminalAgentRef
 import eu.wohlben.qits.landing.terminal.TerminalStreamState
 import eu.wohlben.qits.landing.voice.VoiceLiveState
@@ -61,7 +62,10 @@ fun AgentsScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .qitsPitchTarget(targetId = "agents.header", label = "Agents header")
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -135,7 +139,9 @@ private fun AgentRow(
     ).joinToString(" · ")
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .qitsPitchTarget(targetId = "agents.card.${agent.agentId}", label = agent.title),
         color = if (voiceActiveForAgent) colors.secondaryContainer else colors.surface,
     ) {
         Column {

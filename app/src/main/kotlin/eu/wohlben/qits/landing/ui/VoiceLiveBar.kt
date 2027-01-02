@@ -22,6 +22,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.wohlben.qits.landing.R
+import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.voice.VoiceLiveState
 
 /**
@@ -51,7 +52,10 @@ fun VoiceLiveBar(
     }
 
     Surface(
-        modifier = modifier.fillMaxWidth().testTag("voice_live_bar"),
+        modifier = modifier
+            .fillMaxWidth()
+            .qitsPitchTarget(targetId = "voice.live_bar", label = "Voice Live bar")
+            .testTag("voice_live_bar"),
         color = containerColor,
         contentColor = contentColor,
         tonalElevation = 4.dp,
@@ -78,7 +82,9 @@ fun VoiceLiveBar(
                         }
                         FilledIconButton(
                             onClick = onToggleMute,
-                            modifier = Modifier.testTag("voice_bar_mic_toggle"),
+                            modifier = Modifier
+                                .qitsPitchTarget(targetId = "voice.mic_toggle", label = "Voice mic toggle")
+                                .testTag("voice_bar_mic_toggle"),
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = micContainer,
                                 contentColor = micContent,

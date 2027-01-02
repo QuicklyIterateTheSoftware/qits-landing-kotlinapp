@@ -30,6 +30,7 @@ import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.RequestDetail
 import eu.wohlben.qits.landing.panes.RequestKey
 import eu.wohlben.qits.landing.panes.WriteState
+import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.releases.ReleaseRequest
 
 /** The project's open release requests; those that wait for an approval come first and stand out. */
@@ -52,7 +53,9 @@ private fun RequestLine(request: ReleaseRequest, onOpen: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = { onOpen(request.qualifiedId) },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .qitsPitchTarget(targetId = "releases.row.${request.qualifiedId}", label = request.qualifiedId),
         color = if (request.awaitsApproval) colors.secondaryContainer else colors.surface,
     ) {
         Column {
@@ -88,7 +91,9 @@ fun ReleaseRequestScreen(panes: Panes, key: RequestKey, onBack: () -> Unit, onOp
     // The fold the person pressed Approve on: a refresh behind the dialog never changes it.
     var confirming by remember(key) { mutableStateOf<Pair<ReleaseRequest, String>?>(null) }
     Column(modifier = Modifier.fillMaxSize()) {
-        DetailHead(key.qualifiedId, shown.value?.request?.repoName, onBack, onOpenInWeb)
+        Column(modifier = Modifier.qitsPitchTarget(targetId = "releases.detail_header", label = key.qualifiedId)) {
+            DetailHead(key.qualifiedId, shown.value?.request?.repoName, onBack, onOpenInWeb)
+        }
         LoadedPane(shown, onRetry = panes::refreshRequest) { detail ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -132,7 +137,10 @@ fun ReleaseRequestScreen(panes: Panes, key: RequestKey, onBack: () -> Unit, onOp
 @Composable
 private fun RequestFacts(detail: RequestDetail) {
     val request = detail.request
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = Modifier.qitsPitchTarget(targetId = "releases.detail_facts", label = "Release request details"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Quiet(
             listOfNotNull(
                 words(request.state),
@@ -154,7 +162,12 @@ private fun RequestFacts(detail: RequestDetail) {
 private fun Approval(detail: RequestDetail, approving: WriteState, reading: Boolean, onApprove: (String) -> Unit) {
     val request = detail.request
     val sha = detail.approvable
-    Column(modifier = Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = Modifier
+            .padding(top = 8.dp)
+            .qitsPitchTarget(targetId = "releases.approval", label = "Approval section"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         (approving as? WriteState.Failed)?.let { ErrorText(errorText(it.error)) }
         when {
             request.approvalState == "APPROVED" -> Text(stringResource(R.string.approve_done), style = MaterialTheme.typography.titleSmall)

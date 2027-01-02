@@ -10,6 +10,7 @@ import eu.wohlben.qits.landing.enroll.FakeKeyWrapper
 import eu.wohlben.qits.landing.enroll.Fixtures
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.PaneChoices
+import eu.wohlben.qits.landing.pitch.AgentImageClient
 import eu.wohlben.qits.landing.releases.ReleaseClient
 import eu.wohlben.qits.landing.tunnel.EdgeWatch
 import eu.wohlben.qits.landing.tunnel.FakeTunnelCore
@@ -48,6 +49,9 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
     data class Call(val method: String, val host: String, val path: String, val query: String?, val bearer: String?, val body: String)
 
     val calls = CopyOnWriteArrayList<Call>()
+
+    /** Raw request bytes captured by `POST /workspaces/agent/{id}/images`. */
+    val uploadedImages = CopyOnWriteArrayList<Pair<String, ByteArray>>()
 
     /** Answers for [answer]: `METHOD path` to (status, body); one set here replaces the usual one. */
     val overrides = ConcurrentHashMap<String, Pair<Int, String>>()
@@ -134,6 +138,7 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         scope = scope,
         choice = choice,
     )
+    val agentImages = AgentImageClient(authenticated, AgentsClient.base(DOMAIN))
 
     /** The phone was removed: the edge dropped its peer, so nothing gets through any more. */
     fun dropPeer() {
@@ -158,15 +163,23 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
     }
 
     private fun serve(request: RecordedRequest): MockResponse {
+        val bodyBytes = request.body?.toByteArray() ?: ByteArray(0)
+        val isImageUpload = request.method == "POST" &&
+            request.url.encodedPath.startsWith("/workspaces/agent/") &&
+            request.url.encodedPath.endsWith("/images")
         val call = Call(
             method = request.method,
             host = request.headers["Host"].orEmpty().substringBefore(':'),
             path = request.url.encodedPath,
             query = request.url.encodedQuery,
             bearer = request.headers["Authorization"],
-            body = request.body?.utf8().orEmpty(),
+            body = if (isImageUpload) "<${bodyBytes.size} bytes>" else bodyBytes.decodeToString(),
         )
         calls += call
+        if (isImageUpload) {
+            val agentId = call.path.removePrefix("/workspaces/agent/").removeSuffix("/images")
+            uploadedImages += agentId to bodyBytes
+        }
         beforeAnswer(call)
         val (code, answered) = overrides["${call.method} ${call.path}"] ?: answer(call)
         val isMarkdown = call.path.endsWith(".md")
@@ -204,6 +217,15 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
                 val version = call.path.removePrefix("$CHANGELOG_VERSIONS/-/").removeSuffix("/CHANGELOG.md")
                 val md = changelogs[version]
                 return if (md != null) 200 to md else 404 to "no such changelog version: $version"
+            }
+        }
+        if (call.host == "workspaces.qits.$DOMAIN" && call.method == "POST") {
+            if (call.path.startsWith("/workspaces/agent/") && call.path.endsWith("/images")) {
+                return 201 to """{"path":"/workspace/.qits-images/0193a1b2-capture.png"}"""
+            }
+            if (call.path.startsWith("/workspaces/api/agents/") && call.path.endsWith("/prompt")) {
+                val agentId = call.path.removePrefix("/workspaces/api/agents/").removeSuffix("/prompt")
+                return 200 to """{"agentId":"$agentId","delivered":true,"launched":false,"resumed":false,"detail":"Queued for running agent"}"""
             }
         }
         return when ("${call.host.substringBefore('.')} ${call.method} ${call.path}") {

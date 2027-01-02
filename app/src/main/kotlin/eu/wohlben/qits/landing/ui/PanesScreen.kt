@@ -31,6 +31,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -57,6 +58,14 @@ import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.agents.AgentSummary
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.RequestKey
+import eu.wohlben.qits.landing.pitch.AgentImageSubmitter
+import eu.wohlben.qits.landing.pitch.LocalPitchScreen
+import eu.wohlben.qits.landing.pitch.PitchCaptureButton
+import eu.wohlben.qits.landing.pitch.PitchCaptureHost
+import eu.wohlben.qits.landing.pitch.PitchTargetRegistry
+import eu.wohlben.qits.landing.pitch.PitchWindowCapturer
+import eu.wohlben.qits.landing.pitch.PixelCopyWindowCapturer
+import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.terminal.TerminalAgentRef
 import eu.wohlben.qits.landing.terminal.TerminalStreamHandle
 import eu.wohlben.qits.landing.terminal.TerminalStreamState
@@ -100,6 +109,9 @@ fun PanesScreen(
     webSession: WebSession? = null,
     voice: VoiceLiveHandle? = null,
     terminal: TerminalStreamHandle? = null,
+    agentImages: AgentImageSubmitter? = null,
+    pitchRegistry: PitchTargetRegistry? = null,
+    windowCapturer: PitchWindowCapturer = PixelCopyWindowCapturer,
     requireMicrophonePermission: Boolean = true,
     phone: @Composable (onOpenInWeb: ((String) -> Unit)?) -> Unit,
 ) {
@@ -259,50 +271,116 @@ fun PanesScreen(
         is VoiceLiveState.Error -> true
         VoiceLiveState.Idle -> false
     }
+    val agentsState by panes.agents.collectAsState()
+    val effectiveRegistry = pitchRegistry ?: remember { PitchTargetRegistry() }
+    val currentPitchScreen = when {
+        silent -> "edge_silent"
+        tab == PaneTab.WORK && openItem != null -> "work/$openItem"
+        tab == PaneTab.WORK -> "work"
+        tab == PaneTab.RELEASES && openRequest != null -> "releases/$openRequest"
+        tab == PaneTab.RELEASES -> "releases"
+        tab == PaneTab.AGENTS -> "agents"
+        tab == PaneTab.PHONE -> "phone"
+        tab == PaneTab.WEB -> "web"
+        else -> "native"
+    }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize().imePadding(),
-        bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (voice != null && showVoiceBar) {
-                    VoiceLiveBar(
-                        state = voiceState,
-                        onToggleMute = voice::toggleMute,
-                        onStop = { voice.stop(sendStopCommand = true) },
-                        onDismissError = voice::dismissError,
-                    )
-                }
-                if (showBottomBar) {
-                    NavigationBar {
-                        visibleTabs.forEach { entry ->
-                            val onTabClick = {
-                                // The tab that is open already: back to its list.
-                                if (tab == entry) {
-                                    if (entry == PaneTab.WORK) openItem = null
-                                    if (entry == PaneTab.RELEASES) openRequest = null
-                                }
-                                if (entry == PaneTab.WEB) {
-                                    if (tab != PaneTab.WEB) previousNativeTab = tab
-                                    webOpened = true
-                                } else {
-                                    previousNativeTab = entry
-                                }
-                                tab = entry
-                            }
-                            if (entry == PaneTab.AGENTS) {
-                                // Material 3 NavigationBarItem wraps its `icon` slot in
-                                // `Modifier.clearAndSetSemantics {}` whenever `label != null`,
-                                // which would strip an interactive badge's semantics and testTag.
-                                // Overlay the active Voice Live badge as a sibling above the tab
-                                // slot so it remains visually anchored to the Agents icon,
-                                // accessible, and tappable to toggle mute without switching tabs.
-                                Box(modifier = Modifier.weight(1f)) {
-                                    Row(modifier = Modifier.fillMaxWidth()) {
+    PitchCaptureHost(
+        currentScreen = currentPitchScreen,
+        agentsLoaded = agentsState,
+        onRefreshAgents = panes::loadAgents,
+        activeVoiceAgentId = activeVoiceAgent?.agentId,
+        activeTerminalAgentId = selectedTerminalAgent?.agentId,
+        submitter = agentImages,
+        registry = effectiveRegistry,
+        windowCapturer = windowCapturer,
+    ) { showCaptureButton, onStartCapture ->
+        CompositionLocalProvider(LocalPitchScreen provides currentPitchScreen) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize().imePadding(),
+                bottomBar = {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (voice != null && showVoiceBar) {
+                            VoiceLiveBar(
+                                state = voiceState,
+                                onToggleMute = voice::toggleMute,
+                                onStop = { voice.stop(sendStopCommand = true) },
+                                onDismissError = voice::dismissError,
+                            )
+                        }
+                        if (showBottomBar) {
+                            NavigationBar(
+                                modifier = Modifier.qitsPitchTarget(
+                                    targetId = "nav.bottom_bar",
+                                    label = "Bottom navigation",
+                                ),
+                            ) {
+                                visibleTabs.forEach { entry ->
+                                    val onTabClick = {
+                                        // The tab that is open already: back to its list.
+                                        if (tab == entry) {
+                                            if (entry == PaneTab.WORK) openItem = null
+                                            if (entry == PaneTab.RELEASES) openRequest = null
+                                        }
+                                        if (entry == PaneTab.WEB) {
+                                            if (tab != PaneTab.WEB) previousNativeTab = tab
+                                            webOpened = true
+                                        } else {
+                                            previousNativeTab = entry
+                                        }
+                                        tab = entry
+                                    }
+                                    if (entry == PaneTab.AGENTS) {
+                                        // Material 3 NavigationBarItem wraps its `icon` slot in
+                                        // `Modifier.clearAndSetSemantics {}` whenever `label != null`,
+                                        // which would strip an interactive badge's semantics and testTag.
+                                        // Overlay the active Voice Live badge as a sibling above the tab
+                                        // slot so it remains visually anchored to the Agents icon,
+                                        // accessible, and tappable to toggle mute without switching tabs.
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            Row(modifier = Modifier.fillMaxWidth()) {
+                                                NavigationBarItem(
+                                                    selected = tab == entry,
+                                                    onClick = onTabClick,
+                                                    icon = {
+                                                        Icon(painterResource(entry.icon), contentDescription = null)
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = stringResource(entry.label),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                            if (voice != null && voiceState.isActive) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopCenter)
+                                                        .padding(start = 28.dp, top = 8.dp),
+                                                ) {
+                                                    AgentsVoiceNavBadge(
+                                                        voiceState = voiceState,
+                                                        onToggleMute = voice::toggleMute,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
                                         NavigationBarItem(
                                             selected = tab == entry,
                                             onClick = onTabClick,
                                             icon = {
-                                                Icon(painterResource(entry.icon), contentDescription = null)
+                                                BadgedBox(
+                                                    badge = {
+                                                        if (entry == PaneTab.PHONE && updateWaiting) {
+                                                            Badge()
+                                                        }
+                                                    },
+                                                ) {
+                                                    Icon(painterResource(entry.icon), contentDescription = null)
+                                                }
                                             },
                                             label = {
                                                 Text(
@@ -313,167 +391,142 @@ fun PanesScreen(
                                             },
                                         )
                                     }
-                                    if (voice != null && voiceState.isActive) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopCenter)
-                                                .padding(start = 28.dp, top = 8.dp),
-                                        ) {
-                                            AgentsVoiceNavBadge(
-                                                voiceState = voiceState,
-                                                onToggleMute = voice::toggleMute,
-                                            )
-                                        }
-                                    }
                                 }
-                            } else {
-                                NavigationBarItem(
-                                    selected = tab == entry,
-                                    onClick = onTabClick,
-                                    icon = {
-                                        BadgedBox(
-                                            badge = {
-                                                if (entry == PaneTab.PHONE && updateWaiting) {
-                                                    Badge()
-                                                }
-                                            },
-                                        ) {
-                                            Icon(painterResource(entry.icon), contentDescription = null)
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(entry.label),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                )
                             }
                         }
                     }
-                }
-            }
-        },
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            if (webOpened && webProxy != null && tunnelState != null && webProxy.supported && webDomain.isNotBlank()) {
-                WebAppScreen(
-                    domain = webDomain,
-                    url = webUrl,
-                    navigateRequest = webNavigateRequest,
-                    tunnelState = tunnelState,
-                    webProxy = webProxy,
-                    webSession = webSession,
-                    visible = tab == PaneTab.WEB && !silent,
-                    onUrlChanged = { webUrl = it },
-                    onBackToNative = { tab = previousNativeTab },
-                    activeVoiceAgentId = activeVoiceAgent?.agentId,
-                )
-            }
-            if (tab != PaneTab.WEB || silent) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    if (tab == PaneTab.PHONE) {
-                        phone(openInWeb)
-                    } else if (silent) {
-                        EdgeSilentScreen(
-                            reading = projects.loading,
-                            onRetry = panes::loadProjects,
-                            onEnrollAgain = onEnrollAgain,
+                },
+            ) { padding ->
+                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                    if (webOpened && webProxy != null && tunnelState != null && webProxy.supported && webDomain.isNotBlank()) {
+                        WebAppScreen(
+                            domain = webDomain,
+                            url = webUrl,
+                            navigateRequest = webNavigateRequest,
+                            tunnelState = tunnelState,
+                            webProxy = webProxy,
+                            webSession = webSession,
+                            visible = tab == PaneTab.WEB && !silent,
+                            onUrlChanged = { webUrl = it },
+                            onBackToNative = { tab = previousNativeTab },
+                            activeVoiceAgentId = activeVoiceAgent?.agentId,
                         )
-                    } else if (tab == PaneTab.AGENTS) {
-                        LaunchedEffect(foregrounds) { panes.loadAgents() }
-                        AgentsScreen(
-                            panes = panes,
-                            voiceState = voiceState,
-                            permissionNotice = voicePermissionNotice,
-                            onRetry = panes::loadAgents,
-                            onStartVoice = startVoiceLive,
-                            onStopVoice = { voice?.stop(sendStopCommand = true) },
-                            onOpenInWeb = openInWeb?.let { open ->
-                                { agent -> open(WebAddress.agent(webDomain, agent.agentId)) }
-                            },
-                            selectedTerminalAgent = selectedTerminalAgent,
-                            terminalState = terminalState,
-                            onOpenTerminal = terminal?.let {
-                                { agent ->
-                                    selectedTerminalAgentId = agent.agentId
-                                    selectedTerminalAgentTitle = agent.title
+                    }
+                    if (tab != PaneTab.WEB || silent) {
+                        Surface(modifier = Modifier.fillMaxSize()) {
+                            if (tab == PaneTab.PHONE) {
+                                phone(openInWeb)
+                            } else if (silent) {
+                                EdgeSilentScreen(
+                                    reading = projects.loading,
+                                    onRetry = panes::loadProjects,
+                                    onEnrollAgain = onEnrollAgain,
+                                )
+                            } else if (tab == PaneTab.AGENTS) {
+                                LaunchedEffect(foregrounds) { panes.loadAgents() }
+                                AgentsScreen(
+                                    panes = panes,
+                                    voiceState = voiceState,
+                                    permissionNotice = voicePermissionNotice,
+                                    onRetry = panes::loadAgents,
+                                    onStartVoice = startVoiceLive,
+                                    onStopVoice = { voice?.stop(sendStopCommand = true) },
+                                    onOpenInWeb = openInWeb?.let { open ->
+                                        { agent -> open(WebAddress.agent(webDomain, agent.agentId)) }
+                                    },
+                                    selectedTerminalAgent = selectedTerminalAgent,
+                                    terminalState = terminalState,
+                                    onOpenTerminal = terminal?.let {
+                                        { agent ->
+                                            selectedTerminalAgentId = agent.agentId
+                                            selectedTerminalAgentTitle = agent.title
+                                        }
+                                    },
+                                    onCloseTerminal = {
+                                        selectedTerminalAgentId = null
+                                        selectedTerminalAgentTitle = null
+                                    },
+                                    onReconnectTerminal = { terminal?.reconnect() },
+                                )
+                            } else if (project == null) {
+                                LoadedPane(projects, onRetry = panes::loadProjects) {
+                                    EmptyNote(stringResource(R.string.projects_none))
                                 }
-                            },
-                            onCloseTerminal = {
-                                selectedTerminalAgentId = null
-                                selectedTerminalAgentTitle = null
-                            },
-                            onReconnectTerminal = { terminal?.reconnect() },
-                        )
-                    } else if (project == null) {
-                        LoadedPane(projects, onRetry = panes::loadProjects) {
-                            EmptyNote(stringResource(R.string.projects_none))
-                        }
-                    } else {
-                        val picker = @Composable {
-                            ProjectPicker(
-                                projects = projects.value.orEmpty(),
-                                selected = project,
-                                onSelect = {
-                                    openItem = null
-                                    openRequest = null
-                                    panes.choose(it)
-                                },
-                            )
-                        }
-                        val item = openItem
-                        val request = openRequest
-                        when {
-                            tab == PaneTab.WORK && item != null -> {
-                                BackHandler { openItem = null }
-                                LaunchedEffect(item) { panes.openItem(item) }
-                                RefreshOnReturn(foregrounds) { panes.refreshItem() }
-                                drafts.SaveableStateProvider(item) {
-                                    WorkItemScreen(
-                                        panes = panes,
-                                        qualifiedId = item,
-                                        onBack = { openItem = null },
-                                        onOpenInWeb = openInWeb?.let { open ->
-                                            { open(WebAddress.workItem(webDomain, item)) }
+                            } else {
+                                val picker = @Composable {
+                                    ProjectPicker(
+                                        projects = projects.value.orEmpty(),
+                                        selected = project,
+                                        onSelect = {
+                                            openItem = null
+                                            openRequest = null
+                                            panes.choose(it)
                                         },
                                     )
                                 }
-                            }
-                            tab == PaneTab.WORK -> {
-                                LaunchedEffect(project.slug, foregrounds) { panes.loadBoard(project.slug) }
-                                WorkScreen(
-                                    panes = panes,
-                                    picker = picker,
-                                    onRetry = { panes.loadBoard(project.slug) },
-                                    onOpen = { openItem = it },
-                                )
-                            }
-                            request != null -> {
-                                val key = RequestKey(project.slug, request)
-                                BackHandler { openRequest = null }
-                                LaunchedEffect(key) { panes.openRequest(key) }
-                                RefreshOnReturn(foregrounds) { panes.refreshRequest() }
-                                ReleaseRequestScreen(
-                                    panes = panes,
-                                    key = key,
-                                    onBack = { openRequest = null },
-                                    onOpenInWeb = openInWeb?.let { open ->
-                                        { open(WebAddress.releaseRequest(webDomain, request)) }
-                                    },
-                                )
-                            }
-                            else -> {
-                                LaunchedEffect(project.slug, foregrounds) { panes.loadRequests(project.slug) }
-                                ReleasesScreen(
-                                    panes = panes,
-                                    picker = picker,
-                                    onRetry = { panes.loadRequests(project.slug) },
-                                    onOpen = { openRequest = it },
-                                )
+                                val item = openItem
+                                val request = openRequest
+                                when {
+                                    tab == PaneTab.WORK && item != null -> {
+                                        BackHandler { openItem = null }
+                                        LaunchedEffect(item) { panes.openItem(item) }
+                                        RefreshOnReturn(foregrounds) { panes.refreshItem() }
+                                        drafts.SaveableStateProvider(item) {
+                                            WorkItemScreen(
+                                                panes = panes,
+                                                qualifiedId = item,
+                                                onBack = { openItem = null },
+                                                onOpenInWeb = openInWeb?.let { open ->
+                                                    { open(WebAddress.workItem(webDomain, item)) }
+                                                },
+                                            )
+                                        }
+                                    }
+                                    tab == PaneTab.WORK -> {
+                                        LaunchedEffect(project.slug, foregrounds) { panes.loadBoard(project.slug) }
+                                        WorkScreen(
+                                            panes = panes,
+                                            picker = picker,
+                                            onRetry = { panes.loadBoard(project.slug) },
+                                            onOpen = { openItem = it },
+                                        )
+                                    }
+                                    request != null -> {
+                                        val key = RequestKey(project.slug, request)
+                                        BackHandler { openRequest = null }
+                                        LaunchedEffect(key) { panes.openRequest(key) }
+                                        RefreshOnReturn(foregrounds) { panes.refreshRequest() }
+                                        ReleaseRequestScreen(
+                                            panes = panes,
+                                            key = key,
+                                            onBack = { openRequest = null },
+                                            onOpenInWeb = openInWeb?.let { open ->
+                                                { open(WebAddress.releaseRequest(webDomain, request)) }
+                                            },
+                                        )
+                                    }
+                                    else -> {
+                                        LaunchedEffect(project.slug, foregrounds) { panes.loadRequests(project.slug) }
+                                        ReleasesScreen(
+                                            panes = panes,
+                                            picker = picker,
+                                            onRetry = { panes.loadRequests(project.slug) },
+                                            onOpen = { openRequest = it },
+                                        )
+                                    }
+                                }
                             }
                         }
+                    }
+                    // Floating native UI element capture control: shown only on native Compose tabs
+                    // (never over WebView so it cannot clash with the web app's own F7 picker).
+                    if (showCaptureButton && tab != PaneTab.WEB && !silent) {
+                        PitchCaptureButton(
+                            onClick = onStartCapture,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 12.dp, bottom = 12.dp),
+                        )
                     }
                 }
             }
@@ -511,6 +564,7 @@ private fun AgentsVoiceNavBadge(
         else -> stringResource(R.string.voice_status_connecting)
     }
     val badgeModifier = Modifier
+        .qitsPitchTarget(targetId = "nav.voice_badge", label = "Voice Live badge")
         .testTag("agents_nav_voice_badge")
         .then(
             if (isLive) {
@@ -546,7 +600,12 @@ private fun RefreshOnReturn(foregrounds: Long, refresh: () -> Unit) {
 @Composable
 private fun ProjectPicker(projects: List<Project>, selected: Project, onSelect: (Project) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .qitsPitchTarget(targetId = "common.project_picker", label = "Project picker")
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
         OutlinedButton(onClick = { open = true }) { Text(stringResource(R.string.project_picker, selected.name)) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             projects.forEach { project ->

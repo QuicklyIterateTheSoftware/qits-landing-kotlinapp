@@ -47,6 +47,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.wohlben.qits.landing.R
+import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.terminal.AnsiColors
 import eu.wohlben.qits.landing.terminal.TerminalConnectionStatus
 import eu.wohlben.qits.landing.terminal.TerminalLine
@@ -160,7 +161,10 @@ fun NativeTerminalPane(
     }
 
     Surface(
-        modifier = modifier.fillMaxWidth().testTag("native_terminal_pane"),
+        modifier = modifier
+            .fillMaxWidth()
+            .qitsPitchTarget(targetId = "agents.terminal", label = "Terminal pane")
+            .testTag("native_terminal_pane"),
         color = TERMINAL_BG,
         contentColor = TERMINAL_FG,
     ) {
@@ -262,6 +266,7 @@ private fun TerminalHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .qitsPitchTarget(targetId = "agents.terminal_header", label = "Terminal header")
             .background(TERMINAL_HEADER_BG)
             .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

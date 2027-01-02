@@ -33,6 +33,7 @@ import eu.wohlben.qits.landing.enroll.RedeemClient
 import eu.wohlben.qits.landing.enroll.TunnelRefresher
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.StoredPaneChoices
+import eu.wohlben.qits.landing.pitch.AgentImageClient
 import eu.wohlben.qits.landing.releases.ReleaseClient
 import eu.wohlben.qits.landing.terminal.OkHttpTerminalStreamSocketFactory
 import eu.wohlben.qits.landing.terminal.TerminalStreamController
@@ -163,6 +164,10 @@ open class QitsApp : Application(), SelfUpdateHost {
 
     /** What the Work, Release requests and Agents panes show, read through the tunnel with the session's bearer. */
     lateinit var panes: Panes
+        private set
+
+    /** Uploads cropped native Compose element screenshots and metadata prompts to active agents (qits-6183). */
+    lateinit var agentImages: AgentImageClient
         private set
 
     /** Native Voice Live session coordinator (qits-6084). */
@@ -309,6 +314,7 @@ open class QitsApp : Application(), SelfUpdateHost {
             scope = scope,
             choice = StoredPaneChoices(getSharedPreferences("panes", MODE_PRIVATE)),
         )
+        agentImages = AgentImageClient(authenticated, workspacesBase)
         // The next session may be another person's: nothing read in this one stays.
         scope.launch {
             var wasSignedIn = false

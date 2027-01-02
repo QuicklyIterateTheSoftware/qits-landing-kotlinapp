@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
@@ -35,6 +36,7 @@ import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.WorkDetail
 import eu.wohlben.qits.landing.panes.WriteState
+import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.work.WorkBoard
 import eu.wohlben.qits.landing.work.WorkComment
 import eu.wohlben.qits.landing.work.WorkFilter
@@ -69,7 +71,11 @@ private val WorkFilter.label: Int
 @Composable
 private fun FilterChips(selected: WorkFilter, onFilter: (WorkFilter) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .qitsPitchTarget(targetId = "work.filter_chips", label = "Work filters")
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         WorkFilter.entries.forEach { filter ->
@@ -85,7 +91,12 @@ private fun FilterChips(selected: WorkFilter, onFilter: (WorkFilter) -> Unit) {
 @Composable
 private fun WorkLine(row: WorkRow, onOpen: (String) -> Unit) {
     val entry = row.entry
-    Column(modifier = Modifier.fillMaxWidth().clickable { onOpen(entry.qualifiedId) }) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .qitsPitchTarget(targetId = "work.row.${entry.qualifiedId}", label = entry.qualifiedId)
+            .clickable { onOpen(entry.qualifiedId) },
+    ) {
         Column(modifier = Modifier.padding(start = 16.dp + 16.dp * row.depth, end = 16.dp, top = 10.dp, bottom = 10.dp)) {
             Text(
                 text = entry.title,
@@ -112,7 +123,9 @@ fun WorkItemScreen(panes: Panes, qualifiedId: String, onBack: () -> Unit, onOpen
     // What is loaded may still be the item opened before, for one frame.
     val shown = loaded.takeIf { it.value == null || it.value?.item?.qualifiedId == qualifiedId } ?: loaded.copy(value = null, loading = true)
     Column(modifier = Modifier.fillMaxSize()) {
-        DetailHead(qualifiedId, shown.value?.item?.title, onBack, onOpenInWeb)
+        Column(modifier = Modifier.qitsPitchTarget(targetId = "work.item_header", label = qualifiedId)) {
+            DetailHead(qualifiedId, shown.value?.item?.title, onBack, onOpenInWeb)
+        }
         LoadedPane(shown, onRetry = panes::refreshItem) { detail ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -122,7 +135,7 @@ fun WorkItemScreen(panes: Panes, qualifiedId: String, onBack: () -> Unit, onOpen
                 item(key = "facts") { ItemFacts(detail) }
                 item(key = "comments") { SectionTitle(stringResource(R.string.comments_title)) }
                 if (detail.comments.isEmpty()) item(key = "none") { Quiet(stringResource(R.string.comments_none)) }
-                items(detail.comments) { CommentCard(it) }
+                itemsIndexed(detail.comments) { index, comment -> CommentCard(index, comment) }
                 item(key = "compose") {
                     CommentBox(qualifiedId, commenting, onSend = { panes.comment(qualifiedId, it) }, onSeen = panes::commentSeen)
                 }
@@ -134,7 +147,10 @@ fun WorkItemScreen(panes: Panes, qualifiedId: String, onBack: () -> Unit, onOpen
 @Composable
 private fun ItemFacts(detail: WorkDetail) {
     val item = detail.item
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = Modifier.qitsPitchTarget(targetId = "work.item_facts", label = "Work item details"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Quiet(
             listOfNotNull(
                 words(item.archetype),
@@ -167,8 +183,12 @@ private fun ItemFacts(detail: WorkDetail) {
 }
 
 @Composable
-private fun CommentCard(comment: WorkComment) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+private fun CommentCard(index: Int, comment: WorkComment) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .qitsPitchTarget(targetId = "work.comment.$index", label = "Comment"),
+    ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val author = comment.authorAgentOf?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.comment_agent, it) }
                 ?: comment.author ?: stringResource(R.string.comment_someone)
@@ -189,7 +209,10 @@ private fun CommentBox(qualifiedId: String, state: WriteState, onSend: (String) 
             onSeen()
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = Modifier.qitsPitchTarget(targetId = "work.comment_box", label = "Comment box"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },

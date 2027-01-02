@@ -37,6 +37,7 @@ import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.auth.SessionState
 import eu.wohlben.qits.landing.auth.SignInState
 import eu.wohlben.qits.landing.enroll.EnrollState
+import eu.wohlben.qits.landing.pitch.qitsPitchTarget
 import eu.wohlben.qits.landing.tunnel.TunnelController
 import eu.wohlben.qits.landing.update.ReleaseNotesResult
 import eu.wohlben.qits.landing.update.ReleaseVersionsResult
@@ -110,25 +111,31 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.displayMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = stringResource(R.string.home_version, info.versionName, info.versionCode),
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            Text(
-                text = stringResource(R.string.home_domain, info.domain),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = tunnelText(tunnel),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(
+                modifier = Modifier.qitsPitchTarget(targetId = "phone.status", label = "App & tunnel status"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.displayMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(R.string.home_version, info.versionName, info.versionCode),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = stringResource(R.string.home_domain, info.domain),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = tunnelText(tunnel),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             when (enroll) {
                 is EnrollState.Enrolled -> {
                     Text(
@@ -159,7 +166,12 @@ fun HomeScreen(
                     }
                 }
                 EnrollState.NotEnrolled, EnrollState.Enrolling, is EnrollState.Failed ->
-                    EnrollCard(enroll, defaultDeviceName, onEnroll)
+                    EnrollCard(
+                        state = enroll,
+                        defaultName = defaultDeviceName,
+                        onEnroll = onEnroll,
+                        modifier = Modifier.qitsPitchTarget(targetId = "phone.enroll_card", label = "Connect phone card"),
+                    )
                 EnrollState.Loading -> Unit
             }
             updated?.let { notice ->
@@ -219,7 +231,12 @@ private fun SignInCard(
     onRegister: (() -> Unit)?,
     onEnrollAgain: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp)
+            .qitsPitchTarget(targetId = "phone.sign_in_card", label = "Sign-in card"),
+    ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = stringResource(if (onRegister != null) R.string.register_title else R.string.sign_in_title),
@@ -264,7 +281,12 @@ private fun UpdatedCard(
     onDismiss: () -> Unit,
     onReleaseNotes: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp)
+            .qitsPitchTarget(targetId = "phone.updated_card", label = "Updated notice"),
+    ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(text = stringResource(R.string.updated_to, updated.version), style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -313,7 +335,12 @@ private fun UpdateOffer(
         is UpdateState.NeedsPermission -> update.release.version
         else -> null
     }
-    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp)
+            .qitsPitchTarget(targetId = "phone.update_offer", label = "Update card"),
+    ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(text = text, style = MaterialTheme.typography.bodyMedium)
             if (update is UpdateState.Downloading) {

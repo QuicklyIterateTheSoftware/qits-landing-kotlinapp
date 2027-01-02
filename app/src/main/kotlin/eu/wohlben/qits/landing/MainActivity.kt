@@ -137,6 +137,7 @@ fun QitsUi(app: QitsApp) {
             webSession = app.webSession,
             voice = app.voice,
             terminal = app.terminal,
+            agentImages = app.agentImages,
             phone = home,
         )
     } else {
