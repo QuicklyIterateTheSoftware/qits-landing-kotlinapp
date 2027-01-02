@@ -27,6 +27,36 @@ data class PitchSubmissionReceipt(
     val launched: Boolean,
     val resumed: Boolean,
     val detail: String,
+) {
+    /** Capture id (`<uuid>.(png|jpg)`) extracted from [imagePath]. */
+    val imageId: String get() = imageIdFromPath(imagePath)
+}
+
+/** Metadata of one versioned pitch revision stored under an agent capture image. */
+data class AgentImagePitch(
+    val version: Int,
+    val note: String? = null,
+    val hasHtml: Boolean = false,
+    val width: Int? = null,
+    val height: Int? = null,
+    val imageSize: Long = 0L,
+    val createdAt: String = "",
+    val imagePath: String = "",
+)
+
+/** Metadata of one capture image and its pitches from `GET /workspaces/agent/{agentId}/images`. */
+data class AgentImageRecord(
+    val id: String,
+    val filename: String = "",
+    val contentType: String = "",
+    val size: Long = 0L,
+    val createdAt: String = "",
+    val width: Int? = null,
+    val height: Int? = null,
+    val path: String = "",
+    val pitches: List<AgentImagePitch> = emptyList(),
+    val latestPitchVersion: Int? = null,
+    val latestPitchAt: String? = null,
 )
 
 /** Submits a captured native UI image and note to an active agent. */
@@ -38,16 +68,22 @@ fun interface AgentImageSubmitter {
     ): ApiResult<PitchSubmissionReceipt>
 }
 
+/** Reads agent image listings and versioned pitch PNGs from `qits-workspaces`. */
+interface AgentPitchFetcher {
+    suspend fun listImages(agentId: String): ApiResult<List<AgentImageRecord>>
+    suspend fun fetchPitchImage(agentId: String, imageId: String, version: Int): ApiResult<ByteArray>
+}
+
 /**
- * Uploads cropped PNG captures to `qits-workspaces` via `POST /workspaces/agent/{agentId}/images`
- * and delivers structured target metadata + user note via `POST /workspaces/api/agents/{id}/prompt`
- * (matching `qits-landing-app`'s `QITS_ELEMENT_SHARE` workflow and `qits-workspaces-goservice`'s
- * OpenAPI contract).
+ * Uploads cropped PNG captures to `qits-workspaces` via `POST /workspaces/agent/{agentId}/images`,
+ * delivers structured target metadata + user note via `POST /workspaces/api/agents/{id}/prompt`,
+ * and consumes versioned pitch PNGs via `GET /workspaces/agent/{agentId}/images` and
+ * `GET /workspaces/agent/{agentId}/images/{imageId}/pitches/{version}/image`.
  */
 class AgentImageClient(
     private val client: OkHttpClient,
     private val base: HttpUrl,
-) : AgentImageSubmitter {
+) : AgentImageSubmitter, AgentPitchFetcher {
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -185,6 +221,152 @@ class AgentImageClient(
         }
     }
 
+    override suspend fun listImages(agentId: String): ApiResult<List<AgentImageRecord>> {
+        val trimmedId = agentId.trim()
+        if (trimmedId.isEmpty()) return ApiResult.Failed("No target agent selected.")
+
+        val url = base.newBuilder()
+            .addPathSegments("workspaces/agent")
+            .addPathSegment(trimmedId)
+            .addPathSegment("images")
+            .build()
+
+        return withContext(Dispatchers.IO) {
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    val text = response.body.string()
+                    if (!response.isSuccessful) {
+                        return@withContext ApiResult.Refused(
+                            response.code,
+                            imageReadRefusalMessage(response.code, text),
+                        )
+                    }
+                    val parsed = try {
+                        json.decodeFromString(AgentImageListDto.serializer(), text)
+                    } catch (_: IllegalArgumentException) {
+                        return@withContext ApiResult.Failed("The workspaces service returned an unexpected image list.")
+                    }
+                    val records = parsed.images.mapNotNull { entry ->
+                        val resolvedId = entry.id.trim().ifEmpty { imageIdFromPath(entry.path) }
+                        if (resolvedId.isEmpty()) return@mapNotNull null
+                        val normalizedPitches = entry.pitches
+                            .asSequence()
+                            .filter { it.version > 0 }
+                            .sortedBy { it.version }
+                            .map { pitch ->
+                                AgentImagePitch(
+                                    version = pitch.version,
+                                    note = pitch.note?.trim()?.takeIf { it.isNotEmpty() },
+                                    hasHtml = pitch.hasHtml,
+                                    width = pitch.width?.takeIf { it > 0 },
+                                    height = pitch.height?.takeIf { it > 0 },
+                                    imageSize = pitch.imageSize.coerceAtLeast(0L),
+                                    createdAt = pitch.createdAt.trim(),
+                                    imagePath = pitch.imagePath.trim(),
+                                )
+                            }
+                            .toList()
+                        AgentImageRecord(
+                            id = resolvedId,
+                            filename = entry.filename.trim().ifEmpty { resolvedId },
+                            contentType = entry.contentType.trim(),
+                            size = entry.size.coerceAtLeast(0L),
+                            createdAt = entry.createdAt.trim(),
+                            width = entry.width?.takeIf { it > 0 },
+                            height = entry.height?.takeIf { it > 0 },
+                            path = entry.path.trim(),
+                            pitches = normalizedPitches,
+                            latestPitchVersion = entry.latestPitchVersion?.takeIf { it > 0 }
+                                ?: normalizedPitches.lastOrNull()?.version,
+                            latestPitchAt = entry.latestPitchAt?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: normalizedPitches.lastOrNull()?.createdAt?.takeIf { it.isNotEmpty() },
+                        )
+                    }
+                    ApiResult.Ok(records)
+                }
+            } catch (_: NotSignedInException) {
+                ApiResult.SignedOut
+            } catch (e: IOException) {
+                ApiResult.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    override suspend fun fetchPitchImage(
+        agentId: String,
+        imageId: String,
+        version: Int,
+    ): ApiResult<ByteArray> {
+        val trimmedAgentId = agentId.trim()
+        val resolvedImageId = imageIdFromPath(imageId)
+        if (trimmedAgentId.isEmpty()) return ApiResult.Failed("No target agent selected.")
+        if (resolvedImageId.isEmpty()) return ApiResult.Failed("Image id is empty.")
+        if (version <= 0) return ApiResult.Failed("Pitch version must be positive.")
+
+        val url = base.newBuilder()
+            .addPathSegments("workspaces/agent")
+            .addPathSegment(trimmedAgentId)
+            .addPathSegment("images")
+            .addPathSegment(resolvedImageId)
+            .addPathSegment("pitches")
+            .addPathSegment(version.toString())
+            .addPathSegment("image")
+            .build()
+
+        return withContext(Dispatchers.IO) {
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Accept", "image/png")
+                    .get()
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val errorText = response.body.string()
+                        return@withContext ApiResult.Refused(
+                            response.code,
+                            imageReadRefusalMessage(response.code, errorText),
+                        )
+                    }
+                    val bytes = response.body.bytes()
+                    if (bytes.isEmpty()) {
+                        return@withContext ApiResult.Failed("Pitch PNG response is empty.")
+                    }
+                    if (bytes.size > MAX_IMAGE_BYTES) {
+                        return@withContext ApiResult.Refused(413, "Pitch image is larger than 20 MB.")
+                    }
+                    if (!hasPngSignature(bytes)) {
+                        return@withContext ApiResult.Failed("Pitch image response is not a valid PNG.")
+                    }
+                    ApiResult.Ok(bytes)
+                }
+            } catch (_: NotSignedInException) {
+                ApiResult.SignedOut
+            } catch (e: IOException) {
+                ApiResult.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    private fun imageReadRefusalMessage(code: Int, body: String): String? {
+        val parsed = parseErrorObject(body)
+        val message = parsed?.get("message")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val errorCode = parsed?.get("code")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        return when {
+            code == 405 || (code == 404 && errorCode == null && message == "No such endpoint") ->
+                "This agent's workspace daemon does not support pitch previews yet."
+            code == 409 -> message ?: "This agent is waiting for a workspace slot."
+            code == 403 -> message ?: "You are not permitted to read images from this agent."
+            code == 502 || code == 503 -> message ?: "The agent's workspace container cannot be reached."
+            else -> message
+        }
+    }
+
     private fun imageUploadRefusalMessage(code: Int, body: String): String? {
         val parsed = parseErrorObject(body)
         val message = parsed?.get("message")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -213,6 +395,38 @@ class AgentImageClient(
     private data class AgentImageResponse(val path: String = "")
 
     @Serializable
+    private data class AgentImageListDto(
+        val images: List<AgentImageEntryDto> = emptyList(),
+    )
+
+    @Serializable
+    private data class AgentImageEntryDto(
+        val id: String = "",
+        val filename: String = "",
+        val contentType: String = "",
+        val size: Long = 0L,
+        val createdAt: String = "",
+        val width: Int? = null,
+        val height: Int? = null,
+        val path: String = "",
+        val pitches: List<AgentImagePitchDto> = emptyList(),
+        val latestPitchVersion: Int? = null,
+        val latestPitchAt: String? = null,
+    )
+
+    @Serializable
+    private data class AgentImagePitchDto(
+        val version: Int = 0,
+        val note: String? = null,
+        val hasHtml: Boolean = false,
+        val width: Int? = null,
+        val height: Int? = null,
+        val imageSize: Long = 0L,
+        val createdAt: String = "",
+        val imagePath: String = "",
+    )
+
+    @Serializable
     data class PromptDelivery(
         val agentId: String? = null,
         val delivered: Boolean = false,
@@ -227,7 +441,25 @@ class AgentImageClient(
 
         private val PNG = "image/png".toMediaType()
         private val JSON = "application/json".toMediaType()
+        private val PNG_SIGNATURE = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        )
+
+        internal fun hasPngSignature(bytes: ByteArray): Boolean {
+            if (bytes.size < PNG_SIGNATURE.size) return false
+            for (i in PNG_SIGNATURE.indices) {
+                if (bytes[i] != PNG_SIGNATURE[i]) return false
+            }
+            return true
+        }
     }
+}
+
+/** Extracts the `<uuid>.(png|jpg)` basename from a container image path or bare capture id. */
+fun imageIdFromPath(path: String): String {
+    val trimmed = path.trim()
+    if (trimmed.isEmpty() || trimmed.endsWith('/') || trimmed.contains('\\')) return ""
+    return trimmed.substringAfterLast('/')
 }
 
 /**

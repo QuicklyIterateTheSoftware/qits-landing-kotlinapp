@@ -34,6 +34,7 @@ import eu.wohlben.qits.landing.enroll.TunnelRefresher
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.StoredPaneChoices
 import eu.wohlben.qits.landing.pitch.AgentImageClient
+import eu.wohlben.qits.landing.pitch.PitchOverlayController
 import eu.wohlben.qits.landing.releases.ReleaseClient
 import eu.wohlben.qits.landing.terminal.OkHttpTerminalStreamSocketFactory
 import eu.wohlben.qits.landing.terminal.TerminalStreamController
@@ -170,6 +171,10 @@ open class QitsApp : Application(), SelfUpdateHost {
     lateinit var agentImages: AgentImageClient
         private set
 
+    /** Fetches and coordinates in-place agent-pitched PNG overlays over Compose targets (qits-6184). */
+    lateinit var pitchOverlay: PitchOverlayController
+        private set
+
     /** Native Voice Live session coordinator (qits-6084). */
     internal lateinit var voiceController: VoiceLiveController
         private set
@@ -231,6 +236,8 @@ open class QitsApp : Application(), SelfUpdateHost {
         authenticated = http.newBuilder().addInterceptor(BearerInterceptor(session)).build()
         val voiceWsClient = voiceWebSocketClient(authenticated)
         val workspacesBase = AgentsClient.base(info.domain)
+        agentImages = AgentImageClient(authenticated, workspacesBase)
+        pitchOverlay = PitchOverlayController(fetcher = agentImages, scope = scope)
         voiceController = VoiceLiveController(
             socketFactory = OkHttpVoiceAudioSocketFactory(voiceWsClient, workspacesBase),
             terminalControl = OkHttpVoiceTerminalControl(voiceWsClient, workspacesBase),
@@ -264,6 +271,7 @@ open class QitsApp : Application(), SelfUpdateHost {
             onOtherPeer = {
                 voiceController.stopForLifecycle()
                 terminalController.detach()
+                pitchOverlay.clear()
                 signIn.cancel()
                 webSession.clear()
                 session.signOut()
@@ -272,6 +280,7 @@ open class QitsApp : Application(), SelfUpdateHost {
             onUnenrolled = {
                 voiceController.stopForLifecycle()
                 terminalController.detach()
+                pitchOverlay.clear()
                 signIn.cancel()
                 webSession.clear()
                 session.signOut()
@@ -314,7 +323,14 @@ open class QitsApp : Application(), SelfUpdateHost {
             scope = scope,
             choice = StoredPaneChoices(getSharedPreferences("panes", MODE_PRIVATE)),
         )
-        agentImages = AgentImageClient(authenticated, workspacesBase)
+        // Poll tracked captures for incoming pitches only while in front and signed in.
+        scope.launch {
+            combine(tunnel.inFront, session.state) { front, signed ->
+                front && signed == SessionState.SignedIn
+            }.collect { active ->
+                pitchOverlay.setPollingActive(active)
+            }
+        }
         // The next session may be another person's: nothing read in this one stays.
         scope.launch {
             var wasSignedIn = false
@@ -322,6 +338,7 @@ open class QitsApp : Application(), SelfUpdateHost {
                 if (state is SessionState.SignedOut) {
                     voiceController.stopForLifecycle()
                     terminalController.detach()
+                    pitchOverlay.clear()
                     panes.clear()
                     if (wasSignedIn) webSession.clear()
                 }
@@ -335,6 +352,7 @@ open class QitsApp : Application(), SelfUpdateHost {
                 if (it) {
                     voiceController.stopForLifecycle()
                     terminalController.detach()
+                    pitchOverlay.clear()
                     panes.clear()
                 }
             }

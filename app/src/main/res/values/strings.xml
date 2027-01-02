@@ -198,4 +198,12 @@
     <string name="pitch_send">Send</string>
     <string name="pitch_sending">Sending…</string>
     <string name="pitch_sent_to">Sent capture to %1$s</string>
+    <string name="pitch_overlay_original">Original</string>
+    <string name="pitch_overlay_version">Pitch v%1$d</string>
+    <string name="pitch_overlay_prev_version">Previous pitch version</string>
+    <string name="pitch_overlay_next_version">Next pitch version</string>
+    <string name="pitch_overlay_dismiss">Dismiss pitch overlay</string>
+    <string name="pitch_overlay_loading">Loading pitch…</string>
+    <string name="pitch_overlay_target_counter">%1$d/%2$d · %3$s</string>
+    <string name="pitch_overlay_offscreen_target">Target: %1$s</string>
 </resources>

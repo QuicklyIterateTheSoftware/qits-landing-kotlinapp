@@ -11,6 +11,7 @@ import eu.wohlben.qits.landing.enroll.Fixtures
 import eu.wohlben.qits.landing.panes.Panes
 import eu.wohlben.qits.landing.panes.PaneChoices
 import eu.wohlben.qits.landing.pitch.AgentImageClient
+import eu.wohlben.qits.landing.pitch.PitchOverlayController
 import eu.wohlben.qits.landing.releases.ReleaseClient
 import eu.wohlben.qits.landing.tunnel.EdgeWatch
 import eu.wohlben.qits.landing.tunnel.FakeTunnelCore
@@ -32,6 +33,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import okio.Buffer
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -52,6 +54,12 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
 
     /** Raw request bytes captured by `POST /workspaces/agent/{id}/images`. */
     val uploadedImages = CopyOnWriteArrayList<Pair<String, ByteArray>>()
+
+    /** JSON listings for `GET /workspaces/agent/{agentId}/images`, keyed by `agentId`. */
+    val agentImageListings = ConcurrentHashMap<String, String>()
+
+    /** Raw PNG bytes for `GET /workspaces/agent/{agentId}/images/{imageId}/pitches/{version}/image`, keyed by `"$agentId/$imageId/$version"`. */
+    val pitchImages = ConcurrentHashMap<String, ByteArray>()
 
     /** Answers for [answer]: `METHOD path` to (status, body); one set here replaces the usual one. */
     val overrides = ConcurrentHashMap<String, Pair<Int, String>>()
@@ -139,6 +147,11 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
         choice = choice,
     )
     val agentImages = AgentImageClient(authenticated, AgentsClient.base(DOMAIN))
+    val pitchOverlay = PitchOverlayController(
+        fetcher = agentImages,
+        scope = scope,
+        pollIntervalMs = 0L,
+    )
 
     /** The phone was removed: the edge dropped its peer, so nothing gets through any more. */
     fun dropPeer() {
@@ -181,6 +194,33 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
             uploadedImages += agentId to bodyBytes
         }
         beforeAnswer(call)
+        if (call.host == "workspaces.qits.$DOMAIN" && call.method == "GET") {
+            val pitchPng = parsePitchImageRoute(call.path)
+            if (pitchPng != null) {
+                if (call.bearer != "Bearer access-1") {
+                    return MockResponse.Builder()
+                        .code(401)
+                        .addHeader("Content-Type", "application/json")
+                        .body("""{"message":"Not Authorized"}""")
+                        .build()
+                }
+                val (agentId, imageId, version) = pitchPng
+                val bytes = pitchImages["$agentId/$imageId/$version"]
+                return if (bytes != null) {
+                    MockResponse.Builder()
+                        .code(200)
+                        .addHeader("Content-Type", "image/png")
+                        .body(Buffer().write(bytes))
+                        .build()
+                } else {
+                    MockResponse.Builder()
+                        .code(404)
+                        .addHeader("Content-Type", "application/json")
+                        .body("""{"message":"no such pitch image"}""")
+                        .build()
+                }
+            }
+        }
         val (code, answered) = overrides["${call.method} ${call.path}"] ?: answer(call)
         val isMarkdown = call.path.endsWith(".md")
         val contentType = if (isMarkdown) "text/markdown; charset=utf-8" else "application/json"
@@ -217,6 +257,14 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
                 val version = call.path.removePrefix("$CHANGELOG_VERSIONS/-/").removeSuffix("/CHANGELOG.md")
                 val md = changelogs[version]
                 return if (md != null) 200 to md else 404 to "no such changelog version: $version"
+            }
+        }
+        if (call.host == "workspaces.qits.$DOMAIN" && call.method == "GET") {
+            if (call.path.startsWith("/workspaces/agent/") && call.path.endsWith("/images")) {
+                val agentId = call.path.removePrefix("/workspaces/agent/").removeSuffix("/images")
+                if (!agentId.contains('/')) {
+                    return 200 to (agentImageListings[agentId] ?: """{"images":[]}""")
+                }
             }
         }
         if (call.host == "workspaces.qits.$DOMAIN" && call.method == "POST") {
@@ -269,6 +317,16 @@ class FakeEstate(directory: File, storedSlug: String? = null) : AutoCloseable {
                 }
             else -> 404 to """{"message":"no ${call.method} ${call.path}"}"""
         }
+    }
+
+    private fun parsePitchImageRoute(path: String): Triple<String, String, String>? {
+        if (!path.startsWith("/workspaces/agent/") || !path.endsWith("/image")) return null
+        val segments = path.removePrefix("/workspaces/agent/").split('/')
+        // Expected: [agentId, "images", imageId, "pitches", version, "image"]
+        if (segments.size != 6 || segments[1] != "images" || segments[3] != "pitches" || segments[5] != "image") {
+            return null
+        }
+        return Triple(segments[0], segments[2], segments[4])
     }
 
     private fun waiting() = request("demo-rr-2", if (approved) "APPROVED" else "WAITING", required = true)

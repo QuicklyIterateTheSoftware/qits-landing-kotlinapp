@@ -148,6 +148,7 @@ fun QitsUi(app: QitsApp) {
             voice = app.voice,
             terminal = app.terminal,
             agentImages = app.agentImages,
+            pitchOverlay = app.pitchOverlay,
             phone = home,
         )
     } else {

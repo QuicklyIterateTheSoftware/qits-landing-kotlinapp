@@ -43,6 +43,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -140,9 +142,10 @@ fun PitchCaptureHost(
     activeVoiceAgentId: String?,
     activeTerminalAgentId: String?,
     submitter: AgentImageSubmitter?,
+    pitchOverlay: PitchOverlayHandle? = null,
     registry: PitchTargetRegistry = remember { PitchTargetRegistry() },
     windowCapturer: PitchWindowCapturer = PixelCopyWindowCapturer,
-    content: @Composable (showCaptureButton: Boolean, onStartCapture: () -> Unit) -> Unit,
+    content: @Composable (showCaptureButton: Boolean, onStartCapture: () -> Unit, showPitchControls: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -161,6 +164,14 @@ fun PitchCaptureHost(
     var lastSelectedAgentId by remember { mutableStateOf<String?>(null) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
     var toastIsError by remember { mutableStateOf(false) }
+
+    val overlayState by (pitchOverlay?.state?.collectAsState() ?: remember { mutableStateOf(PitchOverlayState()) })
+    val overlayStore = remember { PitchOverlayStore() }
+    SideEffect {
+        // Temporarily suppress superimposed pitch bitmaps during the 2-frame PixelCopy window so
+        // captures always record the underlying native Compose UI cleanly.
+        overlayStore.syncFrom(overlayState, forceSuppress = pendingRequest != null)
+    }
 
     val startCapture: () -> Unit = {
         if (submitter != null) {
@@ -225,10 +236,14 @@ fun PitchCaptureHost(
         selectedTargetId = null
     }
 
-    CompositionLocalProvider(LocalPitchTargetRegistry provides registry) {
+    CompositionLocalProvider(
+        LocalPitchTargetRegistry provides registry,
+        LocalPitchOverlayStore provides overlayStore,
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            val showButton = submitter != null && !pickMode && pendingRequest == null && capturedImage == null
-            content(showButton, startCapture)
+            val showPitchControls = !pickMode && pendingRequest == null && capturedImage == null
+            val showButton = submitter != null && showPitchControls
+            content(showButton, startCapture, showPitchControls)
 
             if (pickMode) {
                 val targets = registry.targets
@@ -329,6 +344,13 @@ fun PitchCaptureHost(
                         coroutineScope.launch {
                             when (val result = submitter.submit(agent.agentId, activeCapture, note)) {
                                 is ApiResult.Ok -> {
+                                    pitchOverlay?.trackSubmission(
+                                        agentId = result.value.agentId,
+                                        imagePathOrId = result.value.imagePath,
+                                        targetId = activeCapture.metadata.targetId,
+                                        screen = activeCapture.metadata.screen,
+                                        label = activeCapture.metadata.label,
+                                    )
                                     capturedImage = null
                                     toastIsError = false
                                     toastMessage = resources.getString(R.string.pitch_sent_to, agent.title)

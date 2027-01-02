@@ -2,19 +2,30 @@ package eu.wohlben.qits.landing.pitch
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
 
 /**
  * Live window-space geometry of one selectable native Compose UI element registered via
@@ -142,19 +153,76 @@ class PitchTargetRegistry {
             width > 0f && height > 0f
 }
 
+/**
+ * Snapshot-backed map of active pitch [ImageBitmap]s keyed by `targetId`, read directly inside
+ * [Modifier.qitsPitchTarget]'s [DrawModifierNode] so toggling or updating a pitch invalidates only
+ * the targeted composable's draw phase without recomposing the surrounding tree (qits-6184).
+ */
+@Stable
+class PitchOverlayStore {
+    private val bitmaps = mutableStateMapOf<String, ImageBitmap>()
+
+    /** When `true`, all superimposed pitch overlays are temporarily hidden (e.g. during capture). */
+    var suppressed: Boolean by mutableStateOf(false)
+
+    /** Returns the active [ImageBitmap] for [targetId], or `null` when none is shown or suppressed. */
+    fun activeBitmap(targetId: String): ImageBitmap? =
+        if (suppressed) null else bitmaps[targetId]
+
+    /** Synchronizes this snapshot store with the latest [PitchOverlayState]. */
+    fun syncFrom(state: PitchOverlayState, forceSuppress: Boolean = false) {
+        suppressed = forceSuppress || state.suppressRendering
+        val desired = HashMap<String, ImageBitmap>(state.overlaysByTargetId.size)
+        for ((id, overlay) in state.overlaysByTargetId) {
+            val bitmap = overlay.activeBitmap
+            if (bitmap != null) {
+                desired[id] = bitmap
+            }
+        }
+        val toRemove = bitmaps.keys.filter { it !in desired }
+        for (id in toRemove) {
+            bitmaps.remove(id)
+        }
+        for ((id, bitmap) in desired) {
+            if (bitmaps[id] !== bitmap) {
+                bitmaps[id] = bitmap
+            }
+        }
+    }
+
+    /** Sets or clears a single target's bitmap directly (handy for isolated UI tests/previews). */
+    fun setBitmap(targetId: String, bitmap: ImageBitmap?) {
+        if (bitmap == null) {
+            bitmaps.remove(targetId)
+        } else if (bitmaps[targetId] !== bitmap) {
+            bitmaps[targetId] = bitmap
+        }
+    }
+
+    /** Clears every active pitch bitmap. */
+    fun clear() {
+        bitmaps.clear()
+        suppressed = false
+    }
+}
+
 /** CompositionLocal providing the active [PitchTargetRegistry] to [Modifier.qitsPitchTarget] nodes. */
 val LocalPitchTargetRegistry = staticCompositionLocalOf<PitchTargetRegistry?> { null }
+
+/** CompositionLocal providing live superimposed pitch bitmaps to [Modifier.qitsPitchTarget] nodes. */
+val LocalPitchOverlayStore = staticCompositionLocalOf<PitchOverlayStore?> { null }
 
 /** CompositionLocal naming the current native screen/route (e.g. `"work"`, `"agents"`, `"phone"`). */
 val LocalPitchScreen = compositionLocalOf { "" }
 
 /**
  * Registers this Compose element in the active [LocalPitchTargetRegistry] under [targetId],
- * tracking its live window bounds via [GlobalPositionAwareModifierNode] and cleaning up
- * automatically when detached.
+ * tracks its live window bounds via [GlobalPositionAwareModifierNode], and superimposes any active
+ * agent-pitched PNG from [LocalPitchOverlayStore] directly over the composable's bounds so it
+ * scrolls, clips, and moves naturally with the screen (qits-6183, qits-6184).
  *
- * When [screen] is blank, the element inherits [LocalPitchScreen]. When no registry is provided
- * (for example in isolated previews), this modifier is a no-op.
+ * When [screen] is blank, the element inherits [LocalPitchScreen]. When no registry or overlay
+ * store is provided (for example in isolated previews), this modifier is a no-op.
  */
 fun Modifier.qitsPitchTarget(
     targetId: String,
@@ -197,10 +265,28 @@ private class PitchTargetNode(
     var targetId: String,
     var explicitScreen: String,
     var label: String?,
-) : Modifier.Node(), GlobalPositionAwareModifierNode, CompositionLocalConsumerModifierNode {
+) : Modifier.Node(),
+    GlobalPositionAwareModifierNode,
+    DrawModifierNode,
+    CompositionLocalConsumerModifierNode {
     private var registeredIn: PitchTargetRegistry? = null
     private var token: Long = 0L
     private var lastBounds: Rect? = null
+
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        val store = currentValueOf(LocalPitchOverlayStore) ?: return
+        val bitmap = store.activeBitmap(targetId) ?: return
+        val dstWidth = size.width.roundToInt()
+        val dstHeight = size.height.roundToInt()
+        if (dstWidth <= 0 || dstHeight <= 0) return
+        drawImage(
+            image = bitmap,
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(dstWidth, dstHeight),
+            filterQuality = FilterQuality.High,
+        )
+    }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         if (!isAttached) return
@@ -231,10 +317,14 @@ private class PitchTargetNode(
     }
 
     fun updateMetadata(targetId: String, explicitScreen: String, label: String?) {
-        val changed = this.targetId != targetId || this.explicitScreen != explicitScreen || this.label != label
+        val targetIdChanged = this.targetId != targetId
+        val changed = targetIdChanged || this.explicitScreen != explicitScreen || this.label != label
         this.targetId = targetId
         this.explicitScreen = explicitScreen
         this.label = label
+        if (targetIdChanged && isAttached) {
+            invalidateDraw()
+        }
         if (changed && isAttached) {
             val bounds = lastBounds ?: return
             val registry = registeredIn ?: return

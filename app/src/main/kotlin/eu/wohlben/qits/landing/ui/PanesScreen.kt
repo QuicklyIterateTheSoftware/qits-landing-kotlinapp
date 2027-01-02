@@ -62,7 +62,11 @@ import eu.wohlben.qits.landing.pitch.AgentImageSubmitter
 import eu.wohlben.qits.landing.pitch.LocalPitchScreen
 import eu.wohlben.qits.landing.pitch.PitchCaptureButton
 import eu.wohlben.qits.landing.pitch.PitchCaptureHost
+import eu.wohlben.qits.landing.pitch.PitchOverlayHandle
+import eu.wohlben.qits.landing.pitch.PitchOverlayState
+import eu.wohlben.qits.landing.pitch.PitchPreviewPill
 import eu.wohlben.qits.landing.pitch.PitchTargetRegistry
+import eu.wohlben.qits.landing.pitch.PitchViewMode
 import eu.wohlben.qits.landing.pitch.PitchWindowCapturer
 import eu.wohlben.qits.landing.pitch.PixelCopyWindowCapturer
 import eu.wohlben.qits.landing.pitch.qitsPitchTarget
@@ -110,6 +114,7 @@ fun PanesScreen(
     voice: VoiceLiveHandle? = null,
     terminal: TerminalStreamHandle? = null,
     agentImages: AgentImageSubmitter? = null,
+    pitchOverlay: PitchOverlayHandle? = null,
     pitchRegistry: PitchTargetRegistry? = null,
     windowCapturer: PitchWindowCapturer = PixelCopyWindowCapturer,
     requireMicrophonePermission: Boolean = true,
@@ -290,7 +295,12 @@ fun PanesScreen(
         VoiceLiveState.Idle -> false
     }
     val agentsState by panes.agents.collectAsState()
+    val overlayState by (pitchOverlay?.state?.collectAsState() ?: remember { mutableStateOf(PitchOverlayState()) })
     val effectiveRegistry = pitchRegistry ?: remember { PitchTargetRegistry() }
+
+    LaunchedEffect(foregrounds, pitchOverlay) {
+        if (foregrounds > 0) pitchOverlay?.refresh()
+    }
     val currentPitchScreen = when {
         silent -> "edge_silent"
         tab == PaneTab.WORK && openItem != null -> "work/$openItem"
@@ -310,9 +320,10 @@ fun PanesScreen(
         activeVoiceAgentId = activeVoiceAgent?.agentId,
         activeTerminalAgentId = selectedTerminalAgent?.agentId,
         submitter = agentImages,
+        pitchOverlay = pitchOverlay,
         registry = effectiveRegistry,
         windowCapturer = windowCapturer,
-    ) { showCaptureButton, onStartCapture ->
+    ) { showCaptureButton, onStartCapture, showPitchControls ->
         CompositionLocalProvider(LocalPitchScreen provides currentPitchScreen) {
             Scaffold(
                 modifier = Modifier.fillMaxSize().imePadding(),
@@ -552,13 +563,59 @@ fun PanesScreen(
                     }
                     // Floating native UI element capture control: shown only on native Compose tabs
                     // (never over WebView so it cannot clash with the web app's own F7 picker).
-                    if (showCaptureButton && tab != PaneTab.WEB && !silent) {
+                    val showNativeOverlayChrome = tab != PaneTab.WEB && !silent
+                    if (showCaptureButton && showNativeOverlayChrome) {
                         PitchCaptureButton(
                             onClick = onStartCapture,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(start = 12.dp, bottom = 12.dp),
                         )
+                    }
+                    // Floating pitch preview pill (qits-6184): toggles Original <-> Pitch v1/v2...
+                    // or dismisses the active in-place pitch overlay without colliding with the FAB.
+                    if (showPitchControls && showNativeOverlayChrome && pitchOverlay != null) {
+                        val visibleTargetIds = effectiveRegistry.targets.mapTo(HashSet()) { it.targetId }
+                        val activeOverlay = overlayState.activeOverlayFor(visibleTargetIds)
+                        if (activeOverlay != null) {
+                            val activeList = overlayState.activeOverlays
+                            val activeIndex = activeList.indexOfFirst { it.targetId == activeOverlay.targetId }
+                                .coerceAtLeast(0)
+                            PitchPreviewPill(
+                                overlay = activeOverlay,
+                                activeCount = activeList.size,
+                                activeIndex = activeIndex,
+                                targetVisibleOnScreen = activeOverlay.targetId in visibleTargetIds,
+                                onSelectOriginal = { pitchOverlay.showOriginal(activeOverlay.targetId) },
+                                onSelectVersion = { version ->
+                                    pitchOverlay.selectPitchVersion(activeOverlay.targetId, version)
+                                },
+                                onCycleTarget = if (activeList.size > 1) {
+                                    {
+                                        val nextIndex = (activeIndex + 1) % activeList.size
+                                        pitchOverlay.focusTarget(activeList[nextIndex].targetId)
+                                    }
+                                } else {
+                                    null
+                                },
+                                onRetry = {
+                                    val selectedVer = (activeOverlay.mode as? PitchViewMode.Pitch)?.version
+                                    if (selectedVer != null) {
+                                        pitchOverlay.selectPitchVersion(activeOverlay.targetId, selectedVer)
+                                    } else {
+                                        pitchOverlay.refresh()
+                                    }
+                                },
+                                onDismiss = { pitchOverlay.dismiss(activeOverlay.targetId) },
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(
+                                        start = if (showCaptureButton) 64.dp else 12.dp,
+                                        end = 12.dp,
+                                        bottom = 12.dp,
+                                    ),
+                            )
+                        }
                     }
                 }
             }
