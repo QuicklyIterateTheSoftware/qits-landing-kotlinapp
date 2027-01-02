@@ -322,6 +322,7 @@ class PitchOverlayController(
         var toLoad: Triple<String, String, Int>? = null
         val gen = synchronized(lock) { generation }
         _state.update { current ->
+            toLoad = null
             val existing = current.overlaysByTargetId[targetId] ?: return@update current
             if (existing.pitches.none { it.version == version }) return@update current
             val cached = existing.bitmapsByVersion[version] != null
@@ -535,6 +536,7 @@ class PitchOverlayController(
         val loadsToSchedule = mutableListOf<LoadRequest>()
 
         _state.update { current ->
+            loadsToSchedule.clear()
             val nextOverlays = LinkedHashMap(current.overlaysByTargetId)
             var nextFocused = current.focusedTargetId
 

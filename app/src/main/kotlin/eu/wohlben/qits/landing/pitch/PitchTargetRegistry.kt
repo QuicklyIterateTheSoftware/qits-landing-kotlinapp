@@ -19,8 +19,10 @@ import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.ObserverModifierNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -268,6 +270,7 @@ private class PitchTargetNode(
 ) : Modifier.Node(),
     GlobalPositionAwareModifierNode,
     DrawModifierNode,
+    ObserverModifierNode,
     CompositionLocalConsumerModifierNode {
     private var registeredIn: PitchTargetRegistry? = null
     private var token: Long = 0L
@@ -275,17 +278,27 @@ private class PitchTargetNode(
 
     override fun ContentDrawScope.draw() {
         drawContent()
-        val store = currentValueOf(LocalPitchOverlayStore) ?: return
-        val bitmap = store.activeBitmap(targetId) ?: return
+        var bitmap: ImageBitmap? = null
+        // Explicitly observe snapshot reads of PitchOverlayStore via ObserverModifierNode so
+        // mutations invalidate draw even when no enclosing GraphicsLayer wraps this target.
+        observeReads {
+            val store = currentValueOf(LocalPitchOverlayStore)
+            bitmap = store?.activeBitmap(targetId)
+        }
+        val active = bitmap ?: return
         val dstWidth = size.width.roundToInt()
         val dstHeight = size.height.roundToInt()
         if (dstWidth <= 0 || dstHeight <= 0) return
         drawImage(
-            image = bitmap,
+            image = active,
             dstOffset = IntOffset.Zero,
             dstSize = IntSize(dstWidth, dstHeight),
             filterQuality = FilterQuality.High,
         )
+    }
+
+    override fun onObservedReadsChanged() {
+        invalidateDraw()
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {

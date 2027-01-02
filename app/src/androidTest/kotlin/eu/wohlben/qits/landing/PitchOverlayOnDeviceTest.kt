@@ -17,7 +17,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -174,6 +173,58 @@ class PitchOverlayOnDeviceTest {
     }
 
     @Test
+    fun modifierQitsPitchTargetRedrawsWithoutEnclosingGraphicsLayer() {
+        val registry = PitchTargetRegistry()
+        val overlayStore = PitchOverlayStore()
+        val redPitch = solidImageBitmap(android.graphics.Color.RED)
+        val greenPitch = solidImageBitmap(android.graphics.Color.GREEN)
+
+        compose.setContent {
+            QitsTheme {
+                CompositionLocalProvider(
+                    LocalPitchTargetRegistry provides registry,
+                    LocalPitchOverlayStore provides overlayStore,
+                    LocalPitchScreen provides "plain_box_demo",
+                ) {
+                    Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .size(width = 180.dp, height = 96.dp)
+                                .background(Color(0xFF0000FF))
+                                .qitsPitchTarget("demo.plain_box", label = "Plain box")
+                                .testTag("demo_plain_box"),
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.waitUntil(WAIT) { registry.findTarget("demo.plain_box") != null }
+        assertCenterPixelColor("demo_plain_box", expectRed = false, expectGreen = false, expectBlue = true)
+
+        compose.runOnIdle { overlayStore.setBitmap("demo.plain_box", redPitch) }
+        compose.waitForIdle()
+        assertCenterPixelColor("demo_plain_box", expectRed = true, expectGreen = false, expectBlue = false)
+
+        compose.runOnIdle { overlayStore.setBitmap("demo.plain_box", greenPitch) }
+        compose.waitForIdle()
+        assertCenterPixelColor("demo_plain_box", expectRed = false, expectGreen = true, expectBlue = false)
+
+        compose.runOnIdle { overlayStore.suppressed = true }
+        compose.waitForIdle()
+        assertCenterPixelColor("demo_plain_box", expectRed = false, expectGreen = false, expectBlue = true)
+
+        compose.runOnIdle { overlayStore.suppressed = false }
+        compose.waitForIdle()
+        assertCenterPixelColor("demo_plain_box", expectRed = false, expectGreen = true, expectBlue = false)
+
+        compose.runOnIdle { overlayStore.setBitmap("demo.plain_box", null) }
+        compose.waitForIdle()
+        assertCenterPixelColor("demo_plain_box", expectRed = false, expectGreen = false, expectBlue = true)
+    }
+
+    @Test
     fun floatingPreviewPillTogglesOriginalAndPitchVersionsAndDismissesOverlay() {
         val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val redPng = solidPngBytes(android.graphics.Color.RED)
@@ -209,10 +260,10 @@ class PitchOverlayOnDeviceTest {
 
         try {
             val registry = PitchTargetRegistry()
+            val overlayStore = PitchOverlayStore()
             compose.setContent {
                 QitsTheme {
                     val overlayState by controller.state.collectAsState()
-                    val overlayStore = remember { PitchOverlayStore() }
                     SideEffect { overlayStore.syncFrom(overlayState) }
 
                     CompositionLocalProvider(
@@ -255,7 +306,8 @@ class PitchOverlayOnDeviceTest {
             )
 
             compose.waitUntilAtLeastOneExists(hasTestTag("pitch_preview_pill"), WAIT)
-            compose.waitUntil(WAIT) { controller.state.value.activeBitmapFor("demo.banner") != null }
+            compose.waitUntilAtLeastOneExists(hasText("Higher contrast"), WAIT)
+            compose.waitUntil(WAIT) { overlayStore.activeBitmap("demo.banner") != null }
             compose.waitForIdle()
 
             compose.onNodeWithTag("pitch_pill_version_2").assertIsDisplayed().assertIsSelected()
@@ -265,16 +317,18 @@ class PitchOverlayOnDeviceTest {
 
             // Toggle to Original -> pixel returns to Blue.
             compose.onNodeWithTag("pitch_pill_original").assertIsDisplayed().performClick()
+            compose.waitUntil(WAIT) { overlayStore.activeBitmap("demo.banner") == null }
             compose.waitForIdle()
             compose.onNodeWithTag("pitch_pill_original").assertIsSelected()
             assertCenterPixelColor("demo_banner", expectRed = false, expectGreen = false, expectBlue = true)
 
             // Switch to Pitch v1 -> fetches Red PNG and updates note.
             compose.onNodeWithTag("pitch_pill_version_1").assertIsDisplayed().performClick()
+            compose.waitUntilAtLeastOneExists(hasText("Tighter spacing"), WAIT)
             compose.waitUntil(WAIT) {
                 controller.state.value.overlaysByTargetId["demo.banner"]?.let {
                     it.mode == PitchViewMode.Pitch(1) && it.activeBitmap != null
-                } == true
+                } == true && overlayStore.activeBitmap("demo.banner") != null
             }
             compose.waitForIdle()
             compose.onNodeWithTag("pitch_pill_version_1").assertIsSelected()
@@ -283,11 +337,14 @@ class PitchOverlayOnDeviceTest {
 
             // Switch back to Pitch v2 -> instant cached Green PNG.
             compose.onNodeWithTag("pitch_pill_version_2").performClick()
+            compose.waitUntilAtLeastOneExists(hasText("Higher contrast"), WAIT)
+            compose.waitUntil(WAIT) { overlayStore.activeBitmap("demo.banner") != null }
             compose.waitForIdle()
             assertCenterPixelColor("demo_banner", expectRed = false, expectGreen = true, expectBlue = false)
 
             // Dismiss overlay -> pill disappears and original Blue composable is restored.
             compose.onNodeWithTag("pitch_pill_dismiss").assertIsDisplayed().performClick()
+            compose.waitUntil(WAIT) { overlayStore.activeBitmap("demo.banner") == null }
             compose.waitForIdle()
             compose.onNodeWithTag("pitch_preview_pill").assertDoesNotExist()
             assertCenterPixelColor("demo_banner", expectRed = false, expectGreen = false, expectBlue = true)
@@ -432,7 +489,9 @@ class PitchOverlayOnDeviceTest {
         )
 
         compose.waitUntilAtLeastOneExists(hasTestTag("pitch_preview_pill"), WAIT)
+        compose.waitUntilAtLeastOneExists(hasText("Rounded chips v2"), WAIT)
         compose.waitUntil(WAIT) { estate.pitchOverlay.state.value.activeBitmapFor("work.filter_chips") != null }
+        compose.waitForIdle()
 
         // Both capture FAB and preview pill are visible without colliding.
         compose.onNodeWithTag("pitch_capture_fab").assertIsDisplayed()
@@ -443,13 +502,16 @@ class PitchOverlayOnDeviceTest {
         // Toggle Original -> Pitch v1 -> Dismiss.
         compose.onNodeWithTag("pitch_pill_original").performClick()
         compose.waitUntil(WAIT) { estate.pitchOverlay.state.value.activeBitmapFor("work.filter_chips") == null }
+        compose.waitForIdle()
 
         compose.onNodeWithTag("pitch_pill_version_1").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Compact chips v1"), WAIT)
         compose.waitUntil(WAIT) {
             estate.pitchOverlay.state.value.overlaysByTargetId["work.filter_chips"]?.let {
                 it.mode == PitchViewMode.Pitch(1) && it.activeBitmap != null
             } == true
         }
+        compose.waitForIdle()
         compose.onNodeWithText("Compact chips v1").assertIsDisplayed()
         assertEquals(1, estate.count("GET /workspaces/agent/$agentId/images/$imageId/pitches/1/image"))
 

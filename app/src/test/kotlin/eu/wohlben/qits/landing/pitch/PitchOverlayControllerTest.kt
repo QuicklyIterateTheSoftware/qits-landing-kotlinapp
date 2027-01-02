@@ -1,5 +1,6 @@
 package eu.wohlben.qits.landing.pitch
 
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.colorspace.ColorSpace
@@ -379,6 +380,59 @@ class PitchOverlayControllerTest {
         )
         store.syncFrom(dismissed)
         assertNull(store.activeBitmap("work.filter_chips"))
+    }
+
+    @Test
+    fun `PitchOverlayStore notifies snapshot observers on bitmap and suppression mutations`() {
+        val store = PitchOverlayStore()
+        val bmpV1 = FakeImageBitmap("v1")
+        val bmpV2 = FakeImageBitmap("v2")
+        val observedReads = HashSet<Any>()
+        val appliedWrites = HashSet<Any>()
+
+        val readSnapshot = Snapshot.takeSnapshot(readObserver = { observedReads += it })
+        try {
+            readSnapshot.enter {
+                assertNull(store.activeBitmap("demo.banner"))
+            }
+        } finally {
+            readSnapshot.dispose()
+        }
+        assertTrue(observedReads.isNotEmpty())
+
+        val handle = Snapshot.registerApplyObserver { changed, _ -> appliedWrites.addAll(changed) }
+        try {
+            Snapshot.withMutableSnapshot {
+                store.setBitmap("demo.banner", bmpV1)
+            }
+            assertTrue(appliedWrites.any { it in observedReads })
+            assertSame(bmpV1, store.activeBitmap("demo.banner"))
+
+            // Swapping to a new bitmap notifies snapshot observers again.
+            appliedWrites.clear()
+            Snapshot.withMutableSnapshot {
+                store.setBitmap("demo.banner", bmpV2)
+            }
+            assertTrue(appliedWrites.any { it in observedReads })
+            assertSame(bmpV2, store.activeBitmap("demo.banner"))
+
+            // Toggling suppressed notifies snapshot observers and hides activeBitmap.
+            appliedWrites.clear()
+            Snapshot.withMutableSnapshot {
+                store.suppressed = true
+            }
+            assertTrue(appliedWrites.any { it in observedReads })
+            assertNull(store.activeBitmap("demo.banner"))
+
+            // Clearing resets both bitmaps and suppressed.
+            Snapshot.withMutableSnapshot {
+                store.clear()
+            }
+            assertFalse(store.suppressed)
+            assertNull(store.activeBitmap("demo.banner"))
+        } finally {
+            handle.dispose()
+        }
     }
 
     @Test
