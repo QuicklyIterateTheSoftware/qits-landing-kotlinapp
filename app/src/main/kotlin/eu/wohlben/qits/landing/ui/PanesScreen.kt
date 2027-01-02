@@ -119,10 +119,12 @@ fun PanesScreen(
     }
     var navSeq by remember { mutableLongStateOf(0L) }
     var webNavigateRequest by remember { mutableStateOf<Pair<Long, String>?>(null) }
-    var pendingVoiceAgent by remember { mutableStateOf<AgentSummary?>(null) }
+    var pendingVoiceAgent by remember { mutableStateOf<VoiceAgentRef?>(null) }
     var voicePermissionDenied by remember { mutableStateOf(false) }
+    var webVoicePermissionError by remember { mutableStateOf<VoiceLiveState.Error?>(null) }
     var askedNotifications by remember { mutableStateOf(false) }
-    val voicePermissionNotice = if (voicePermissionDenied) stringResource(R.string.voice_permission_denied) else null
+    val voicePermissionDeniedMessage = stringResource(R.string.voice_permission_denied)
+    val voicePermissionNotice = if (voicePermissionDenied) voicePermissionDeniedMessage else null
 
     var selectedTerminalAgentId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTerminalAgentTitle by rememberSaveable { mutableStateOf<String?>(null) }
@@ -133,6 +135,12 @@ fun PanesScreen(
 
     val voiceState by (voice?.state?.collectAsState() ?: remember { mutableStateOf<VoiceLiveState>(VoiceLiveState.Idle) })
     val terminalState by (terminal?.state?.collectAsState() ?: remember { mutableStateOf<TerminalStreamState?>(null) })
+
+    LaunchedEffect(voiceState) {
+        if (voiceState !is VoiceLiveState.Idle) {
+            webVoicePermissionError = null
+        }
+    }
 
     val activeVoiceAgent: VoiceAgentRef? = when (val vs = voiceState) {
         is VoiceLiveState.Connecting -> vs.agent
@@ -173,17 +181,20 @@ fun PanesScreen(
         val micGranted = results[Manifest.permission.RECORD_AUDIO] == true || hasRecordAudio()
         if (micGranted) {
             voicePermissionDenied = false
-            voice.start(VoiceAgentRef(agent.agentId, agent.title, agent.harness))
+            webVoicePermissionError = null
+            voice.start(agent)
         } else {
             voicePermissionDenied = true
+            webVoicePermissionError = VoiceLiveState.Error(agent, voicePermissionDeniedMessage)
         }
     }
 
-    val startVoiceLive: (AgentSummary) -> Unit = { agent ->
+    val startVoiceLiveRef: (VoiceAgentRef) -> Unit = { agent ->
         if (voice != null) {
+            webVoicePermissionError = null
             if (!requireMicrophonePermission) {
                 voicePermissionDenied = false
-                voice.start(VoiceAgentRef(agent.agentId, agent.title, agent.harness))
+                voice.start(agent)
             } else {
                 val micGranted = hasRecordAudio()
                 val askNotif = needsNotificationPrompt()
@@ -201,12 +212,15 @@ fun PanesScreen(
                     } catch (_: ActivityNotFoundException) {
                         pendingVoiceAgent = null
                         voicePermissionDenied = true
+                        webVoicePermissionError = VoiceLiveState.Error(agent, voicePermissionDeniedMessage)
                     } catch (_: SecurityException) {
                         pendingVoiceAgent = null
                         voicePermissionDenied = true
+                        webVoicePermissionError = VoiceLiveState.Error(agent, voicePermissionDeniedMessage)
                     } catch (_: IllegalStateException) {
                         pendingVoiceAgent = null
                         voicePermissionDenied = true
+                        webVoicePermissionError = VoiceLiveState.Error(agent, voicePermissionDeniedMessage)
                     }
                 } else if (askNotif && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     askedNotifications = true
@@ -216,14 +230,18 @@ fun PanesScreen(
                     } catch (_: Exception) {
                         pendingVoiceAgent = null
                         voicePermissionDenied = false
-                        voice.start(VoiceAgentRef(agent.agentId, agent.title, agent.harness))
+                        voice.start(agent)
                     }
                 } else {
                     voicePermissionDenied = false
-                    voice.start(VoiceAgentRef(agent.agentId, agent.title, agent.harness))
+                    voice.start(agent)
                 }
             }
         }
+    }
+
+    val startVoiceLive: (AgentSummary) -> Unit = { agent ->
+        startVoiceLiveRef(VoiceAgentRef(agent.agentId, agent.title, agent.harness))
     }
 
     if (!webAvailable && tab == PaneTab.WEB) {
@@ -369,6 +387,20 @@ fun PanesScreen(
                     onUrlChanged = { webUrl = it },
                     onBackToNative = { tab = previousNativeTab },
                     activeVoiceAgentId = activeVoiceAgent?.agentId,
+                    voiceState = if (voice != null) voiceState else null,
+                    voicePermissionError = if (voice != null) webVoicePermissionError else null,
+                    onStartNativeVoice = if (voice != null) startVoiceLiveRef else null,
+                    onStopNativeVoice = if (voice != null) {
+                        { sendStopCommand ->
+                            pendingVoiceAgent = null
+                            webVoicePermissionError = null
+                            voice.stop(sendStopCommand = sendStopCommand)
+                        }
+                    } else {
+                        null
+                    },
+                    onToggleNativeVoiceMute = if (voice != null) voice::toggleMute else null,
+                    onSetNativeVoiceMuted = if (voice != null) voice::setMuted else null,
                 )
             }
             if (tab != PaneTab.WEB || silent) {

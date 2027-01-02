@@ -353,4 +353,31 @@ class WebAddressTest {
             ),
         )
     }
+
+    @Test
+    fun `trusted landing origin rules scope strictly to landing origin and opted-in localhost`() {
+        assertEquals(
+            setOf("https://qits.example.test"),
+            WebAddress.trustedLandingOriginRules(domain),
+        )
+        assertEquals(
+            setOf("https://qits.example.test"),
+            WebAddress.trustedLandingOriginRules("  EXAMPLE.TEST. "),
+        )
+        assertEquals(
+            setOf("https://qits.example.test"),
+            WebAddress.trustedLandingOriginRules(domain, allowCleartextLocalhost = true),
+        )
+        assertEquals(
+            setOf("https://qits.localhost"),
+            WebAddress.trustedLandingOriginRules("localhost"),
+        )
+        assertEquals(
+            setOf("https://qits.localhost", "http://qits.localhost:*"),
+            WebAddress.trustedLandingOriginRules("  LOCALHOST. ", allowCleartextLocalhost = true),
+        )
+        assertEquals(emptySet<String>(), WebAddress.trustedLandingOriginRules(""))
+        assertEquals(emptySet<String>(), WebAddress.trustedLandingOriginRules("   "))
+        assertEquals(emptySet<String>(), WebAddress.trustedLandingOriginRules("."))
+    }
 }

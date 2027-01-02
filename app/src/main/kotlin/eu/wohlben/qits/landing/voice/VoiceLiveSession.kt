@@ -17,6 +17,12 @@ data class VoiceAgentRef(
 /** Observable UI and service state for native Voice Live. */
 sealed interface VoiceLiveState {
     val isActive: Boolean get() = this is Connecting || this is Live
+    val activeAgentId: String?
+        get() = when (this) {
+            is Connecting -> agent.agentId
+            is Live -> agent.agentId
+            else -> null
+        }
 
     data object Idle : VoiceLiveState
 

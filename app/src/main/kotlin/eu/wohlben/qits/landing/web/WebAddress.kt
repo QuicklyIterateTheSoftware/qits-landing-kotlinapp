@@ -168,6 +168,26 @@ object WebAddress {
     }
 
     /**
+     * Exact AndroidX WebKit origin rules (`WebViewCompat.addWebMessageListener`) matching only
+     * [isTrustedLandingOrigin]: `https://qits.<domain>` in production, plus `http://qits.localhost:*`
+     * solely when [allowCleartextLocalhost] is enabled for localhost instrumentation tests.
+     * Returns an empty set when [domain] is blank.
+     */
+    fun trustedLandingOriginRules(
+        domain: String,
+        allowCleartextLocalhost: Boolean = false,
+    ): Set<String> {
+        val normalizedDomain = normalizeDomain(domain)
+        if (normalizedDomain.isEmpty()) return emptySet()
+        val httpsOrigin = "https://qits.$normalizedDomain"
+        return if (allowCleartextLocalhost && normalizedDomain == "localhost") {
+            setOf(httpsOrigin, "http://qits.localhost:*")
+        } else {
+            setOf(httpsOrigin)
+        }
+    }
+
+    /**
      * Keeps only `content:` URIs returned by a file chooser (case-insensitive scheme),
      * dropping `file:` and any other scheme so a third-party picker cannot hand the WebView
      * a path to this app's own private files.
