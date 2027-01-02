@@ -10,6 +10,7 @@ interface VoiceLiveHandle {
     val state: StateFlow<VoiceLiveState>
     fun start(agent: VoiceAgentRef)
     fun toggleMute()
+    fun setMuted(muted: Boolean)
     fun stop(sendStopCommand: Boolean = true)
     fun dismissError()
 }
@@ -73,6 +74,11 @@ class VoiceLiveController(
     override fun toggleMute() {
         val session = synchronized(lock) { activeSession }
         session?.toggleMute()
+    }
+
+    override fun setMuted(muted: Boolean) {
+        val session = synchronized(lock) { activeSession }
+        session?.setMuted(muted)
     }
 
     override fun stop(sendStopCommand: Boolean) {

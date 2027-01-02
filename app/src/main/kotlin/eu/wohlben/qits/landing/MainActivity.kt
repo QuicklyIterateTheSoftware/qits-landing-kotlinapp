@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -52,15 +53,24 @@ fun QitsUi(app: QitsApp) {
     val signIn by app.signIn.state.collectAsState()
     val voiceState by app.voice.state.collectAsState()
     val activity = LocalContext.current.findActivity()
-    // Keep hardware Vol+/Vol- routed to Voice Live playback across all tabs and restore on stop.
+    // Keep hardware Vol+/Vol- routed to Voice Live playback and keep the screen awake strictly
+    // while Voice Live is active across all tabs, restoring defaults on stop or disposal.
     DisposableEffect(activity, voiceState.isActive) {
-        activity?.volumeControlStream = if (voiceState.isActive) {
-            AudioManager.STREAM_VOICE_CALL
-        } else {
-            AudioManager.USE_DEFAULT_STREAM_TYPE
+        if (activity != null) {
+            VoiceActivityWindowPolicy.apply(
+                active = voiceState.isActive,
+                setVolumeControlStream = { activity.volumeControlStream = it },
+                addWindowFlags = { activity.window?.addFlags(it) },
+                clearWindowFlags = { activity.window?.clearFlags(it) },
+            )
         }
         onDispose {
-            activity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE
+            if (activity != null) {
+                VoiceActivityWindowPolicy.clear(
+                    setVolumeControlStream = { activity.volumeControlStream = it },
+                    clearWindowFlags = { activity.window?.clearFlags(it) },
+                )
+            }
         }
     }
     // Back from the "install unknown apps" setting: try the accepted update again.
@@ -152,4 +162,34 @@ private fun Context.findActivity(): Activity? {
         current = current.baseContext
     }
     return null
+}
+
+/**
+ * Pure-Kotlin policy applying and clearing per-Activity Voice Live window/audio flags so hardware
+ * volume keys follow the call stream and the screen stays awake strictly while a call is active
+ * (qits-6182).
+ */
+internal object VoiceActivityWindowPolicy {
+    fun apply(
+        active: Boolean,
+        setVolumeControlStream: (Int) -> Unit,
+        addWindowFlags: (Int) -> Unit,
+        clearWindowFlags: (Int) -> Unit,
+    ) {
+        if (active) {
+            setVolumeControlStream(AudioManager.STREAM_VOICE_CALL)
+            addWindowFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE)
+            clearWindowFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    fun clear(
+        setVolumeControlStream: (Int) -> Unit,
+        clearWindowFlags: (Int) -> Unit,
+    ) {
+        setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE)
+        clearWindowFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
 }

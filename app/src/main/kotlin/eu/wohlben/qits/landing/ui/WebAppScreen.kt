@@ -56,8 +56,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import eu.wohlben.qits.landing.R
 import eu.wohlben.qits.landing.tunnel.TunnelController
+import eu.wohlben.qits.landing.voice.VoiceAgentRef
+import eu.wohlben.qits.landing.voice.VoiceLiveState
 import eu.wohlben.qits.landing.web.HardenedWebChromeClient
 import eu.wohlben.qits.landing.web.NavigationAction
 import eu.wohlben.qits.landing.web.WebAddress
@@ -67,6 +71,7 @@ import eu.wohlben.qits.landing.web.WebPullToRefresh
 import eu.wohlben.qits.landing.web.WebPullToRefreshGesture
 import eu.wohlben.qits.landing.web.WebSecurity
 import eu.wohlben.qits.landing.web.WebSession
+import eu.wohlben.qits.landing.web.WebVoiceBridge
 import eu.wohlben.qits.landing.web.WebVoiceHint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +105,12 @@ fun WebAppScreen(
     allowCleartextLocalhost: Boolean = false,
     onWebViewChanged: (WebView?) -> Unit = {},
     activeVoiceAgentId: String? = null,
+    voiceState: VoiceLiveState? = null,
+    voicePermissionError: VoiceLiveState.Error? = null,
+    onStartNativeVoice: ((VoiceAgentRef) -> Unit)? = null,
+    onStopNativeVoice: ((Boolean) -> Unit)? = null,
+    onToggleNativeVoiceMute: (() -> Unit)? = null,
+    onSetNativeVoiceMuted: ((Boolean) -> Unit)? = null,
 ) {
     if (!webProxy.supported) {
         BackHandler(enabled = visible, onBack = onBackToNative)
@@ -168,12 +179,55 @@ fun WebAppScreen(
         ).also { host.micCoordinator = it }
     }
 
-    val normalizedVoiceAgentId = activeVoiceAgentId?.trim()?.takeIf { it.isNotEmpty() }
+    val effectiveVoiceState = when {
+        voiceState == null -> voicePermissionError
+        voiceState is VoiceLiveState.Idle && voicePermissionError != null -> voicePermissionError
+        else -> voiceState
+    }
+    val latestVoiceState by rememberUpdatedState(effectiveVoiceState ?: VoiceLiveState.Idle)
+    val latestOnStartNativeVoice by rememberUpdatedState(onStartNativeVoice)
+    val latestOnStopNativeVoice by rememberUpdatedState(onStopNativeVoice)
+    val latestOnToggleNativeVoiceMute by rememberUpdatedState(onToggleNativeVoiceMute)
+    val latestOnSetNativeVoiceMuted by rememberUpdatedState(onSetNativeVoiceMuted)
+    val voiceBridgeEnabled = onStartNativeVoice != null && onStopNativeVoice != null
+    val voiceBridge = remember(domain, allowCleartextLocalhost, voiceBridgeEnabled) {
+        if (!voiceBridgeEnabled) {
+            null
+        } else {
+            WebVoiceBridge(
+                domain = domain,
+                allowCleartextLocalhost = allowCleartextLocalhost,
+                currentState = { latestVoiceState },
+                onStart = { latestOnStartNativeVoice?.invoke(it) },
+                onStop = { latestOnStopNativeVoice?.invoke(it) },
+                onToggleMute = { latestOnToggleNativeVoiceMute?.invoke() },
+                onSetMuted = { latestOnSetNativeVoiceMuted?.invoke(it) },
+            )
+        }
+    }
+
+    val normalizedVoiceAgentId = (activeVoiceAgentId ?: voiceState?.activeAgentId)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
 
     SideEffect {
         host.currentUrl = url
         host.micCoordinator = micCoordinator
         host.activeVoiceAgentId = normalizedVoiceAgentId
+        host.voiceBridge = voiceBridge
+    }
+
+    DisposableEffect(voiceBridge) {
+        onDispose {
+            voiceBridge?.detachReply()
+        }
+    }
+
+    DisposableEffect(voiceBridge, effectiveVoiceState) {
+        if (voiceBridge != null && effectiveVoiceState != null) {
+            voiceBridge.onStateChanged(effectiveVoiceState)
+        }
+        onDispose {}
     }
 
     DisposableEffect(normalizedVoiceAgentId, domain, allowCleartextLocalhost) {
@@ -197,6 +251,7 @@ fun WebAppScreen(
 
     fun destroyCurrentWebView() {
         host.micCoordinator?.cancelPending()
+        host.voiceBridge?.detachReply()
         host.refreshLayout?.isRefreshing = false
         host.refreshLayout?.isEnabled = false
         val view = host.webView ?: return
@@ -205,6 +260,9 @@ fun WebAppScreen(
         host.isOnline = false
         host.lastOnlinePort = null
         latestOnWebViewChanged(null)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            runCatching { WebViewCompat.removeWebMessageListener(view, WebVoiceBridge.JS_OBJECT_NAME) }
+        }
         view.stopLoading()
         view.clearCache(true)
         (view.parent as? ViewGroup)?.removeView(view)
@@ -302,10 +360,33 @@ fun WebAppScreen(
             val created = WebView(container.context).apply {
                 setBackgroundColor(backgroundColor)
                 WebSecurity.harden(this)
+                val originRules = WebAddress.trustedLandingOriginRules(domain, allowCleartextLocalhost)
+                if (host.voiceBridge != null && originRules.isNotEmpty() &&
+                    WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+                ) {
+                    WebViewCompat.addWebMessageListener(
+                        this,
+                        WebVoiceBridge.JS_OBJECT_NAME,
+                        originRules,
+                    ) { view, message, sourceOrigin, isMainFrame, replyProxy ->
+                        if (host.destroyedBySession || view !== host.webView) return@addWebMessageListener
+                        host.voiceBridge?.onWebMessage(
+                            rawMessage = message.data,
+                            sourceOrigin = sourceOrigin.toString(),
+                            isMainFrame = isMainFrame,
+                            reply = { payload ->
+                                if (!host.destroyedBySession && view === host.webView) {
+                                    runCatching { replyProxy.postMessage(payload) }
+                                }
+                            },
+                        )
+                    }
+                }
                 webViewClient = LandingWebViewClient(
                     domain = domain,
                     allowCleartextLocalhost = allowCleartextLocalhost,
                     activeVoiceAgentId = { host.activeVoiceAgentId },
+                    onUntrustedPage = { host.voiceBridge?.detachReply() },
                     onInDomainUrl = { latestOnUrlChanged(it) },
                     onLoadSettled = { settled ->
                         if (settled === host.webView) {
@@ -315,6 +396,7 @@ fun WebAppScreen(
                     onRendererGone = { dead ->
                         if (dead === host.webView) {
                             host.micCoordinator?.cancelPending()
+                            host.voiceBridge?.detachReply()
                             host.refreshLayout?.isRefreshing = false
                             host.refreshLayout?.isEnabled = false
                             host.webView = null
@@ -504,6 +586,7 @@ private class WebViewHost {
     var destroyedBySession: Boolean = false
     var micCoordinator: WebMicrophonePermissionCoordinator<PermissionRequest>? = null
     var activeVoiceAgentId: String? = null
+    var voiceBridge: WebVoiceBridge? = null
 }
 
 private class WebViewSwipeRefreshLayout(context: Context) : SwipeRefreshLayout(context) {
@@ -567,6 +650,7 @@ private class LandingWebViewClient(
     private val domain: String,
     private val allowCleartextLocalhost: Boolean,
     private val activeVoiceAgentId: () -> String?,
+    private val onUntrustedPage: () -> Unit,
     private val onInDomainUrl: (String) -> Unit,
     private val onLoadSettled: (WebView) -> Unit,
     private val onRendererGone: (WebView) -> Unit,
@@ -622,9 +706,13 @@ private class LandingWebViewClient(
     }
 
     private fun pushVoiceHintIfTrusted(view: WebView, pageUrl: String) {
-        if (!WebAddress.isTrustedLandingUrl(pageUrl, domain, allowCleartextLocalhost)) return
+        if (!WebAddress.isTrustedLandingUrl(pageUrl, domain, allowCleartextLocalhost)) {
+            onUntrustedPage()
+            return
+        }
         val currentUrl = view.url
         if (currentUrl != null && !WebAddress.isTrustedLandingUrl(currentUrl, domain, allowCleartextLocalhost)) {
+            onUntrustedPage()
             return
         }
         view.evaluateJavascript(WebVoiceHint.script(activeVoiceAgentId()), null)

@@ -668,6 +668,11 @@ class PanesOnDeviceTest {
             _state.value = current.copy(muted = !current.muted)
         }
 
+        override fun setMuted(muted: Boolean) {
+            val current = _state.value as? VoiceLiveState.Live ?: return
+            _state.value = current.copy(muted = muted)
+        }
+
         override fun stop(sendStopCommand: Boolean) {
             stops++
             _state.value = VoiceLiveState.Idle
